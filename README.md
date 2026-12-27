@@ -2,6 +2,8 @@
 
 **[Скачать ZIP для Windows 10/11 x64](https://raw.githubusercontent.com/M1xSerM4s/default/main/dist/SteamStoreAkamai-0.2.1-win-x64.zip)** · [SHA256](https://raw.githubusercontent.com/M1xSerM4s/default/main/dist/SteamStoreAkamai-0.2.1-win-x64.zip.sha256) · [Выпуск](https://github.com/M1xSerM4s/default/releases/tag/v0.2.1)
 
+**Второй вариант** — [самостоятельный плагин Store Akamai для Millennium](millennium-store-akamai/). Используйте один вариант за раз.
+
 Утилита добавляет `_cdn=akamai` к адресу публичной страницы каталога в настольном Steam. Это может ускорить загрузку трейлеров и скриншотов в некоторых сетях. Steam может игнорировать параметр.
 
 **Правила Steam и риск для аккаунта.** У проекта нет официального разрешения Valve. [Пункт 4 Соглашения подписчика Steam](https://store.steampowered.com/subscriber_agreement/?l=russian) ограничивает стороннее управление интерфейсом и запрещает неразрешённую автоматизацию взаимодействия со Steam. Риск ограничений аккаунта исключить нельзя. Отключение автопереходов само по себе не означает, что Valve одобрила утилиту.

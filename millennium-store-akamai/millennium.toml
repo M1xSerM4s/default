@@ -1,0 +1,19 @@
+[plugin]
+id = "com.m1xserm4s.storeakamai"
+name = "Store Akamai"
+version = "0.1.0"
+author = "M1xSerM4s"
+description = "Akamai для публичного каталога Steam с паузой на время игр."
+
+[frontend]
+entry = "frontend/index.tsx"
+
+[webkit]
+entry = "webview/preload.ts"
+
+[compiler]
+output_path = "build/com.m1xserm4s.storeakamai.star"
+
+[backend]
+entry = "backend/main.lua"
+sources = ["backend/**/*.lua"]
