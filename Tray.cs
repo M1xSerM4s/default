@@ -147,6 +147,9 @@ internal static class Tray
                     if (!closing && target != null) feedback(loop.Direct(target));
                 });
                 menu.Items.Add(new ToolStripSeparator());
+                var automatic = new ToolStripMenuItem("Автопереходы") { CheckOnClick = true, Checked = true };
+                automatic.CheckedChanged += (s,e) => loop.SetAutomatic(automatic.Checked);
+                menu.Items.Add(automatic);
                 var pause = new ToolStripMenuItem("Ручная пауза") { CheckOnClick = true };
                 menu.Items.Add(pause);
                 Action shutdown = () => { closing = true; loop.Pause(true); Application.ExitThread(); };

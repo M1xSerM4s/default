@@ -29,7 +29,24 @@ internal interface ISystem
 internal sealed class MonitorLoop
 {
     readonly ISystem system;
-    // Only two opaque, per-process visit identifiers survive a scan.
+    // History buttons and ordinary visits look identical to UIA. A short
+    // fixed lifetime covers missed Back steps without extending on each scan.
+    const int Limit = 8;
+    const long Lifetime = 150000;
+    readonly List<KeyValuePair<string,long>> recent = new List<KeyValuePair<string,long>>(Limit);
+    void Expire()
+    {
+        long now = system.Now;
+        while (recent.Count > 0 && now - recent[0].Value >= Lifetime) recent.RemoveAt(0);
+    }
+    void Remember(string id)
+    {
+        Expire();
+        recent.RemoveAll(entry => entry.Key == id);
+        if (recent.Count == Limit) recent.RemoveAt(0);
+        recent.Add(new KeyValuePair<string,long>(id, system.Now));
+    }
+
     readonly System.Security.Cryptography.HMACSHA256 visits = new System.Security.Cryptography.HMACSHA256();
     string Visit(string key) => key == null ? null :
         Convert.ToBase64String(visits.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key)));
@@ -42,6 +59,22 @@ internal sealed class MonitorLoop
     string lastStatus = "Ожидание страницы каталога";
     CancellationTokenSource active;
     Task<Page> pending;
+
+    // Even generations enable automatic reads. A rapid off/on also invalidates
+    // an outstanding read, without resetting the independent game monitor.
+    volatile int mode;
+    int observedMode;
+    const string ManualOnly = "Автопереходы выключены";
+    bool CanRead => (observedMode & 1) == 0 && observedMode == mode;
+    public void SetAutomatic(bool enabled)
+    {
+        lock (sync)
+        {
+            if (((mode & 1) == 0) == enabled) return;
+            mode++;
+            active?.Cancel();
+        }
+    }
 
     string Suspend(string status)
     {
@@ -59,6 +92,7 @@ internal sealed class MonitorLoop
             lock (sync)
             {
                 if (paused || version != revision) return new Page(null, "Ручная пауза");
+                if (!CanRead) return new Page(null, ManualOnly);
                 active = source;
             }
             try
@@ -69,10 +103,12 @@ internal sealed class MonitorLoop
                 {
                     string stop = Check(version);
                     if (stop != null) return new Page(null, Suspend(stop));
+                    if (!CanRead) return new Page(null, ManualOnly);
                     if (system.MainWindow() != window) return new Page(null, Suspend("Смена окна"));
                     if (system.Now - started >= 2700) return new Page(null, "Долгий ответ UIA");
                 }
                 if (version != revision || paused) return new Page(null, "Ручная пауза");
+                if (!CanRead) return new Page(null, ManualOnly);
                 Page result = pending.GetAwaiter().GetResult();
                 pending = null;
                 return system.Now - started >= 2700 ? new Page(null, "Долгий ответ UIA") : result;
@@ -169,10 +205,15 @@ internal sealed class MonitorLoop
         lock (sync)
         {
             if (paused || revision != version) return "Ручная пауза";
+            if (window != IntPtr.Zero && !CanRead) return ManualOnly;
             if (window != IntPtr.Zero && system.MainWindow() != window) return "Смена окна";
             handled = id;
             awaySince = null;
-            try { system.Open(window, "steam://openurl/" + target); }
+            try
+            {
+                system.Open(window, "steam://openurl/" + target);
+                Remember(id);
+            }
             finally
             {
                 lastDispatch = system.Now;
@@ -186,6 +227,18 @@ internal sealed class MonitorLoop
     {
         try
         {
+            Expire();
+            if (pending != null && pending.IsCompleted)
+            {
+                _ = pending.Exception;
+                pending = null;
+            }
+            if (observedMode != mode)
+            {
+                observedMode = mode;
+                awaySince = null;
+                schedule.Reset();
+            }
             int version = revision;
             if (checkedRevision != version)
             {
@@ -196,12 +249,8 @@ internal sealed class MonitorLoop
             string stop = Check(version);
             if (stop != null) return Suspend(stop);
             if (schedule.Silent(system.Now)) return "Запрос отправлен — ожидание Steam";
-            if (pending != null)
-            {
-                if (!pending.IsCompleted) return "Долгий ответ UIA";
-                _ = pending.Exception;
-                pending = null;
-            }
+            if (!CanRead) return ManualOnly;
+            if (pending != null) return "Долгий ответ UIA";
             IntPtr window = system.MainWindow();
             if (window == IntPtr.Zero) return Suspend("Ожидание главного окна Steam");
             if (!schedule.Due(system.Now, window, system.Signals())) return lastStatus;
@@ -212,7 +261,15 @@ internal sealed class MonitorLoop
             string id = Visit(key);
             if (SameVisit(url, id)) return id == handled ? "Страница уже проверена" : "Смена страницы";
             if (target == null) return "Ожидание страницы каталога";
-            if (target == url) { handled = id; return "Akamai уже указан"; }
+            Expire();
+            if (recent.Exists(entry => entry.Key == id))
+            {
+                // Keep the current visit stable even if its timer expires while
+                // the user stays on the original, unmarked history entry.
+                handled = id;
+                return "Недавняя страница — без перехода";
+            }
+            if (target == url) { handled = id; Remember(id); return "Akamai уже указан"; }
             stop = Check(version);
             if (stop != null) return Suspend(stop);
             if (system.MainWindow() != window) return "Смена окна";

@@ -12,6 +12,7 @@ sealed class Tests : ISystem
     string page = Game, opened;
     int reads, checks, opens, windows;
     int startAt, changeAt, loseAt, failAt, pauseAt;
+    int switchAt;
     bool process;
     string block;
     uint current;
@@ -20,6 +21,7 @@ sealed class Tests : ISystem
     public string BlockReason()
     {
         checks++;
+        if (checks==switchAt) monitor.SetAutomatic(false);
         if (block != null) return block;
         if (checks == failAt) throw new UnauthorizedAccessException();
         if (checks == startAt) current = 123;
@@ -90,7 +92,9 @@ sealed class Tests : ISystem
         f.page="https://steamcommunity.com/"; f.hints.Input=1; f.At(61000); f.At(62300); f.page=Game; f.At(63200);
         Verify(f.opens==1,"brief redirect");
         f.page="https://steamcommunity.com/"; f.hints.Input=2; f.At(64200); f.At(65600); f.At(66500); f.page=Game; f.hints.Input=3; f.At(67000); f.At(68800);
-        Verify(f.opens==2,"new visit");
+        Verify(f.opens==1,"early return via community guarded");
+        f.page="https://steamcommunity.com/"; f.At(155000); f.At(155900); f.page=Game; f.At(170000);
+        Verify(f.opens==2,"new visit after guard expires");
         f = new Tests { page=Url(Game) }; f.At(0); f.At(4000); f.page=Game; f.At(5000);
         Verify(f.opens==0,"already Akamai and Back");
         f = new Tests { current=431960 };
@@ -302,7 +306,9 @@ sealed class Tests : ISystem
         f.page=two; f.At(45000); f.At(45900);
         Verify(f.opens==1 && f.opened=="steam://openurl/"+Url(two),"stable new search");
         f.page=one; f.At(56000); f.At(56900);
-        Verify(f.opens==2,"confirmed search revisit");
+        Verify(f.opens==1,"recent search history guarded");
+        f.page=home; f.At(160000); f.At(160900); f.page=one; f.At(175000);
+        Verify(f.opens==2,"confirmed search revisit after expiry");
         Tests Ready()
         {
             var ready = new Tests { loseAt=1 };
@@ -356,6 +362,76 @@ sealed class Tests : ISystem
         Verify(f.opens==1,"manual search normalized by Steam has no automatic reload");
         f=Ready(); f.monitor.Home(); f.page=Url(root); f.At(14000); f.At(28000);
         Verify(f.opens==1 && f.reads==2,"direct home remains single on marked page");
+        const string rv = root+"app/3949040/RV_There_Yet/";
+        Tests StartHistory()
+        {
+            var t = new Tests { page=Url(root) };
+            t.At(0); t.At(4000);
+            t.page=rv; t.At(17000); t.At(17900);
+            return t;
+        }
+        f=StartHistory();
+        Verify(f.opens==1 && f.opened=="steam://openurl/"+Url(rv),"marked home to RV sends one command");
+        f.page=Url(rv); f.At(30000);
+        f.page=rv; f.At(43000);
+        f.page=Url(root); f.At(56000); f.At(56900);
+        int beforeForward=f.reads;
+        f.page=rv; f.At(70000); f.At(70900); f.At(84000);
+        Verify(f.opens==1 && f.reads==beforeForward+3,"Back twice, Forward, wait over 10 seconds without redirect");
+        f.page=Url(rv); f.At(97000); f.page=rv; f.At(110000);
+        f.page=root; f.At(123000); f.At(123900);
+        Verify(f.opens==1,"both directions protected even when home marker disappears");
+        f.page=rv; f.At(167000); f.At(167900);
+        Verify(f.opens==2,"RV new visit at 150 seconds, scans never extend lifetime");
+        f=StartHistory();
+        int beforeSilent=f.reads;
+        f.page=Url(rv); f.At(18200); f.page=rv; f.At(20000); f.page=Url(root); f.At(27000);
+        Verify(f.reads==beforeSilent,"fast Back transitions inside silence do not poll");
+        f.At(28000); f.At(28900);
+        f.page=rv+"?snr=2#media"; f.hints.Input=10; f.At(30500); f.At(31200); f.At(32100);
+        Verify(f.reads==beforeSilent+4 && f.opens==1,"missed Back still protects Forward with different tracking");
+        f.page=portal; f.At(46000); f.At(46900);
+        Verify(f.opens==2 && f.opened=="steam://openurl/"+Url(portal),"unseen game still opens during history guard");
+        f.page=rv; f.At(60000); f.At(60900); f.At(190000);
+        Verify(f.opens==2,"no delayed navigation if user stays after expiry");
+        f=StartHistory();
+        f.current=123; f.At(30000); f.page=Url(root); f.At(44000);
+        f.current=0; f.At(45000); f.At(49000); f.At(49900);
+        f.page=rv; f.At(63000); f.At(63900);
+        Verify(f.opens==1,"game pause preserves recent history protection");
+        f.monitor.Pause(true); f.monitor.Direct(rv); f.At(70000);
+        Verify(f.opens==1,"manual pause still blocks explicit history reopen");
+        f.monitor.Pause(false); f.At(71000); f.At(75000);
+        Verify(f.monitor.Direct(rv)==MonitorLoop.Sent && f.opens==2,"explicit tray reopen bypasses recent guard");
+        f=Ready();
+        string Item(int i) => root+"app/"+i+"/";
+        for(int i=1;i<=9;++i) { f.Now+=2000; f.monitor.Direct(Item(i)); }
+        f.page=Item(2); f.At(34000); f.At(34900);
+        Verify(f.opens==9,"eight most recent visits retained");
+        f.page=Item(1); f.At(48000); f.At(48900);
+        Verify(f.opens==10 && f.opened=="steam://openurl/"+Url(Item(1)),"ninth entry evicts oldest");
+        f=new Tests();
+        f.monitor.SetAutomatic(false); f.At(0); f.At(4000); f.At(18000);
+        Verify(f.windows==0 && f.reads==0 && f.checks==3,"manual-only mode monitors games without UIA");
+        Verify(f.monitor.Home()==MonitorLoop.Sent && f.opens==1,"manual-only --home remains available");
+        f.current=1; f.At(19000); f.monitor.Direct(portal); f.At(30000);
+        Verify(f.opens==1 && f.reads==0,"manual-only mode blocks games");
+        f.current=0; f.At(31000); f.At(34999); f.monitor.Direct(portal);
+        Verify(f.opens==1,"manual-only game recovery delay preserved");
+        f.At(35000); f.monitor.Direct(portal); f.At(47000);
+        Verify(f.opens==2 && f.reads==0,"manual-only resumes without document reads");
+        f.monitor.SetAutomatic(true); f.At(47500); f.At(48400);
+        Verify(f.opens==3 && f.reads==3,"session switch re-enables automatic mode");
+        f=new Tests { switchAt=4 }; f.At(0); f.At(4000); f.At(19000);
+        Verify(f.reads==2 && f.opens==0,"switch off immediately before dispatch");
+        f=new Tests { switchAt=3, slow=new TaskCompletionSource<Page>() };
+        f.At(0); f.At(4000);
+        Verify(f.lastToken.IsCancellationRequested && f.opens==0,"switch cancels outstanding UIA");
+        f.slow.SetResult(new Page(rv)); f.slow=null; f.At(5000);
+        Verify(f.reads==1 && f.monitor.Home()==MonitorLoop.Sent && f.opens==1,"cancelled result discarded, manual command allowed");
+        f=StartHistory(); f.monitor.SetAutomatic(false); f.At(20000);
+        f.monitor.SetAutomatic(true); f.At(26000);
+        Verify(f.reads==4 && f.opens==1,"mode changes do not shorten 10 second UIA silence");
         Console.WriteLine(passed+" passed");
     }
 }
