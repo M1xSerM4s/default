@@ -1,3 +1,4 @@
+import type {CDN} from "../cdn";
 import { picture, background } from "./rules";
 
 export const attributes = ["srcset","data-srcset","data-src","data-lazy-src","data-delayed-image","src"];
@@ -8,10 +9,11 @@ type Kind = "images" | "sets" | "lazy" | "backgrounds" | "restored" | "confirmed
 export const privateArea = "form,video,audio,[download],[data-method],[contenteditable],button,[role=dialog],dialog,#chat,[data-chat],.chatWindow,.tradeoffer,.inventory_page,.market_listing_buy_button";
 export const excluded = privateArea+",[onclick],[role=button]";
 
-export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market:()=>boolean) {
+export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market:()=>boolean, mode:CDN) {
     const changes = new WeakMap<Element, Map<string,Edit>>();
     const lazy = new Set<HTMLElement>();
     const failed = new WeakSet<Element>();
+    const applied=new WeakMap<HTMLElement,string>();
     const tried = new WeakMap<HTMLElement,string>();
     const visible = new Set<HTMLElement>();
     const waiting = new Map<HTMLImageElement,number>();
@@ -57,8 +59,12 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
     function checkBackground(el:HTMLElement) {
         const property = market() && el.style.getPropertyValue("--bg-image") ? "--bg-image" : "background-image";
         const before = el.style.getPropertyValue(property).trim();
-        const after = background(before,market());
-        if (!after || tried.get(el) === after || probes.size >= 4) return;
+        const after = background(before,market(),mode);
+        if (applied.get(el)===before || !after || tried.get(el) === after || probes.size >= 4) return;
+        // Do not replace an already fetched background when switching providers.
+        const src=/^url\("([^"]+)"\)$/.exec(before)?.[1];
+        if(src && performance.getEntriesByName(src,"resource").some(entry=>
+            (entry as PerformanceResourceTiming).responseStatus===200))return;
         tried.set(el,after);
         const probe = new Image();
         probes.set(probe,window.setTimeout(()=>stopProbe(probe),7000));
@@ -67,6 +73,7 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
             if (probe.naturalWidth && allowed() && el.isConnected && !el.closest(excluded) &&
                 el.style.getPropertyValue(property).trim() === before) {
                 el.style.setProperty(property,'url("'+after+'")',el.style.getPropertyPriority(property));
+                applied.set(el,el.style.getPropertyValue(property).trim());
                 count("backgrounds");
             }
             stopProbe(probe);
@@ -113,7 +120,7 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
     }
     function edit(el:Element) {
         if (!(el instanceof HTMLElement)) return;
-        if (background(el.style.backgroundImage,market()) || (market() && background(el.style.getPropertyValue("--bg-image").trim(),true))) viewport.observe(el);
+        if (background(el.style.backgroundImage,market(),mode) || (market() && background(el.style.getPropertyValue("--bg-image").trim(),true,mode))) viewport.observe(el);
         if (failed.has(el) || !(el instanceof HTMLImageElement ||
             (el instanceof HTMLSourceElement && el.parentElement instanceof HTMLPictureElement))) return;
         const img = el instanceof HTMLImageElement ? el : el.parentElement?.querySelector("img");
@@ -130,7 +137,7 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
             const copied = active && [...edits.values()].find(e=>e.after === before);
             if (copied) { edits.set(attr,copied); continue; }
             if (active && img?.complete && img.naturalWidth > 0) continue;
-            const after = picture(before,attr.endsWith("srcset"),market());
+            const after = picture(before,attr.endsWith("srcset"),market(),mode);
             if (!after) continue;
             if (!active) lazy.add(el);
             edits.set(attr,{before,after});
@@ -165,5 +172,16 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
         waiting.clear();
         for (const probe of probes.keys()) stopProbe(probe);
     }
-    return {edit,error,loaded,sweep,reset,detach};
+    function switchTo(next:CDN) {
+        mode=next;
+        for(const el of document.querySelectorAll("img,picture > source")) {
+            const img=el instanceof HTMLImageElement?el:el.parentElement?.querySelector("img");
+            if(img?.complete && img.naturalWidth) continue;
+            changes.get(el)?.forEach(({before,after},attr)=>{
+                if(el.getAttribute(attr)===after) el.setAttribute(attr,before);
+            });
+            changes.delete(el);
+        }
+    }
+    return {switchTo,edit,error,loaded,sweep,reset,detach};
 }

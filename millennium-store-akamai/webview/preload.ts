@@ -1,9 +1,10 @@
+import {hostNote,validCDN,type CDN} from "../cdn";
 import { shortcut } from "../shortcut";
 import { Surface } from "./surfaces";
 import { current } from "./startup";
 import { priorities } from "./priority";
 import { rescue } from "./rescue";
-import { prepare } from "./rules";
+import { prepare,picture } from "./rules";
 import { createMedia, attributes, excluded, privateArea } from "./media";
 
 import {samePage,requested} from "./address";
@@ -14,7 +15,7 @@ const graphics = "img,picture > source,[style*='background' i],[style*='--bg-ima
 const protectedSelector="#agecheck_form,#age_gate,form[action*='/agecheck/'],form[action*='/checkout/'],input[type='password'],#agecheck_wrap,#app_agegate";
 type Edit = { before: string; after: string };
 const sections:Record<Surface,number>={store:0,catalog:1,workshop:2,community:3,market:4,profile:5,news:6,wishlist:7,guides:8};
-const key=Symbol.for("com.m1xserm4s.storeakamai.graphics.v3");
+const key=Symbol.for("com.m1xserm4s.storeakamai.graphics.v4");
 
 // Only the client holds the remote object handle. This world has no SDK,
 // message listeners or page-callable bridge. Reuse the document on BFCache.
@@ -25,7 +26,7 @@ export default function install() {
 function create() {
     let area:Surface|null=null, address="", last=-Infinity, wall=0;
     let expiry:number, badgeTimer:number, shown=false;
-    let counts=metrics();
+    let counts=metrics(),mode:CDN="akamai";
     let restricted=false;
     let covers:ReturnType<typeof coverMode>|undefined;
     const section=()=>labels[sections[area!]];
@@ -40,9 +41,19 @@ function create() {
     const allowed=()=>valid() && area!==null && current()===area;
     type State="loaded"|"errors"|"pending";
     let states=new WeakMap<HTMLImageElement,State>();
+    // First supported address per DOM node, never an address history.
+    let initialHost=new WeakMap<HTMLImageElement,"initialA"|"initialF">();
+    const settle=new Map<HTMLImageElement,number>();
+    let observed=new WeakMap<HTMLImageElement,["aka"|"fast", "okStatic"|"errStatic"|"waitStatic"]>();
     function untrack(img:HTMLImageElement) {
         const prior=states.get(img);
-        if(prior) {counts[prior]--;states.delete(img);}
+        if(prior) {
+            counts[prior]--;states.delete(img);
+            const host=observed.get(img);
+            const original=initialHost.get(img);
+            if(original)counts[original]--;
+            if(host){counts[host[0]]--;counts[host[1]]--;observed.delete(img);}
+        }
     }
     function measure(img:HTMLImageElement) {
         untrack(img);
@@ -51,13 +62,41 @@ function create() {
         const state=!img.complete?"pending":img.naturalWidth?"loaded":"errors";
         states.set(img,state);
         counts[state]++;
+        const src=img.currentSrc || img.getAttribute("src") || "";
+        const host=picture(src,false,area==="market","fastly")?"aka":picture(src,false,area==="market","akamai")?"fast":null;
+        if(host && !initialHost.has(img))initialHost.set(img,host==="aka"?"initialA":"initialF");
+        const original=initialHost.get(img);
+        if(original)counts[original]++;
+        if(host){
+            const key=state==="loaded"?"okStatic":state==="errors"?"errStatic":"waitStatic";
+            observed.set(img,[host,key]);counts[host]++;counts[key]++;
+        }
+    }
+    function confirm(img:HTMLImageElement){
+        if(!img.complete || !img.naturalWidth)return;
+        if(restricted)covers?.result(img,true);
+        else media.loaded(img);
+        // Cached loads and picture selection can finish before currentSrc settles.
+        if((!img.currentSrc || img.currentSrc!==img.src && !img.hasAttribute("srcset") && !img.closest("picture")) &&
+            !settle.has(img) && settle.size<128)settle.set(img,4);
+    }
+    function reconcile(){
+        for(const [img,left] of settle){
+            if(!img.isConnected || (restricted?!isCover(img):img.closest(privateArea))){
+                settle.delete(img);untrack(img);continue;
+            }
+            measure(img);
+            confirm(img);
+            if(left<=1 || img.currentSrc && img.currentSrc===img.src)settle.delete(img);
+            else settle.set(img,left-1);
+        }
     }
     function result(e:Event) {
         if (e.target instanceof HTMLImageElement && allowed()) {
             if(restricted && !isCover(e.target)) return;
             measure(e.target);
-            if(restricted) covers?.result(e.target,e.type==="load");
-            else if(e.type==="load") media.loaded(e.target);
+            if(e.type==="load")confirm(e.target);
+            else if(restricted)covers?.result(e.target,false);
         }
     }
     function count(kind:keyof typeof counts) { counts[kind]++; }
@@ -65,16 +104,17 @@ function create() {
     function diagnose(e:KeyboardEvent) {
         if(shortcut(e) && allowed() && !document.querySelector(protectedSelector)) showBadge(false);
     }
+    const detail=()=>hostNote(mode,counts.aka,counts.fast)+" · Плагин активен"+(restricted?" · только обложки":"")+(requested(address)?" · "+akamaiNote:new URL(address).searchParams.get("_cdn")==="fastly"?" · В ссылке запрошен Fastly.":"");
     function showBadge(auto:boolean) {
         clearBadge();
-        badge=popup(document,section()+" · подключено",groups(counts,section()),
-            "Плагин активен"+(restricted?" · только обложки":"")+(requested(address)?" · "+akamaiNote:""),clearBadge);
+        badge=popup(document,section()+" · подключено",groups(counts,section(),mode),
+            detail(),clearBadge);
         document.body.append(badge.el);
         if(auto) badgeTimer=window.setTimeout(clearBadge,5000);
         else badge.focus();
     }
     function navigate() {
-        if(!samePage(location.href,address) || !allowed()) reset();
+        if(!samePage(location.href,address)){reset();area=null;}else if(!allowed()) reset();
     }
     function restore(a:HTMLAnchorElement) {
         const edit = links.get(a);
@@ -93,7 +133,7 @@ function create() {
         if (previous?.before === before) declined.add(a);
         links.delete(a);
         if (declined.has(a) && !trusted) return;
-        const after = prepare(before);
+        const after = prepare(before,mode);
         if (!after || before === after) return;
         links.set(a,{before,after});
         a.setAttribute("href",after);
@@ -110,7 +150,7 @@ function create() {
         if (!valid() || !el.isConnected || el.ownerDocument !== document) return;
         if (restricted) {
             if (el instanceof HTMLImageElement) {
-                if(isCover(el)) {measure(el);covers!.edit(el);}
+                if(isCover(el)) {measure(el);covers!.edit(el);confirm(el);}
                 else {untrack(el);covers!.detach(el);}
             }
             return;
@@ -119,9 +159,9 @@ function create() {
         if (area==="store" && el instanceof HTMLAnchorElement) link(el);
         if (preview()) {
             priority.edit(el);
-            recovery.edit(el);
+            if(mode==="akamai") recovery.edit(el);
         }
-        if (!el.closest(excluded)) media.edit(el);
+        if (!el.closest(excluded)){media.edit(el);if(el instanceof HTMLImageElement)confirm(el);}
     }
     function reset() {
         clearTimeout(expiry);
@@ -134,8 +174,10 @@ function create() {
         document.removeEventListener("visibilitychange",reset);
         document.removeEventListener("load",result,true);
         document.removeEventListener("error",result,true);
-        states=new WeakMap();
-        counts.pending=counts.loaded=counts.errors=0;
+        settle.clear();
+        states=new WeakMap();observed=new WeakMap();
+        counts.initialA=counts.initialF=0;
+        counts.aka=counts.fast=counts.okStatic=counts.errStatic=counts.waitStatic=counts.pending=counts.loaded=counts.errors=0;
         if (!observer) return;
         observer.disconnect();
         observer = undefined;
@@ -151,7 +193,7 @@ function create() {
         links.forEach((_v,a)=>restore(a));
     }
     function detach(el:HTMLElement) {
-        if (el instanceof HTMLImageElement) untrack(el);
+        if (el instanceof HTMLImageElement){untrack(el);settle.delete(el);}
         if(restricted) {covers?.detach(el);return;}
         media.detach(el);
         priority.detach(el);
@@ -159,11 +201,11 @@ function create() {
     }
     function start() {
         if (observer || !valid()) return;
-        if(restricted) covers??=coverMode(counts,allowed);
+        if(restricted) covers??=coverMode(counts,allowed,mode);
         else {
             priority ??= priorities(allowed,()=>count("priority"));
             recovery ??= rescue(allowed,()=>count("rescued"),()=>count("tried"));
-            media ??= createMedia(allowed,count,()=>area==="market");
+            media ??= createMedia(allowed,count,()=>area==="market",mode);
         }
         const selector = restricted?coverSelector:(area==="store" ? "a[href]," : "")+graphics;
         observer = new MutationObserver(records=>{
@@ -215,7 +257,8 @@ function create() {
             attributeFilter:restricted?["src","srcset","type","action","id"]: [...(area==="store" ? ["href"] : []),...attributes,"style","target","download","onclick","data-method","role","id","action","type"]});
     }
 
-    return function renew(expected:string,sent:number,auto:boolean) {
+    return function renew(expected:string,sent:number,auto:boolean,choice:CDN="akamai") {
+        if(!validCDN(choice))return 3;
         const now=Date.now();
         if(sent<wall) return 1;
         if (document.hidden) {reset();return 4;}
@@ -223,10 +266,18 @@ function create() {
         if (!next || !samePage(expected,location.href) || !Number.isSafeInteger(sent) || now<sent || now-sent>=850) {
             reset(); return 1;
         }
+        if(document.querySelector(protectedSelector)){reset();return 2;}
+        if(choice!==mode){
+            reset();
+            mode=choice;
+            if(next===area){if(restricted)covers?.switchTo(mode);else media?.switchTo(mode);}
+            else {media=undefined!;covers=undefined;}
+        }
         if (observer && (!valid() || area!==next)) reset();
-        if (!observer && document.querySelector(protectedSelector)) return 2;
         if(area!==next) {
             counts=metrics();
+            initialHost=new WeakMap();
+            media=undefined!;
             covers=undefined;
             shown=false;
         }
@@ -238,10 +289,11 @@ function create() {
         try {
             start();
             if (!observer || !allowed()) {reset();return 1;}
-            if(!restricted){media.sweep();recovery.sweep();}
+            reconcile();
+            if(!restricted){media.sweep();if(mode==="akamai")recovery.sweep();}
             if (!allowed()) {reset();return 1;}
             if(badge && !badge.el.isConnected) clearBadge();
-            if(badge) badge.update(groups(counts,section()));
+            if(badge) badge.update(groups(counts,section(),mode),detail());
             if (auto && !shown && !badge) {shown=true;showBadge(true);}
             return [sections[next],...Object.values(counts)];
         } catch {reset();return 3;}

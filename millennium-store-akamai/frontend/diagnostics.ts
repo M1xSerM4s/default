@@ -20,7 +20,7 @@ export function decode(data:unknown) {
     keys.forEach((key,i)=>counts[key]=data[i+1]);
     return {section:labels[data[0]], counts};
 }
-export type Sample=NonNullable<ReturnType<typeof decode>> & {time:number;akamai:boolean};
+export type Sample=NonNullable<ReturnType<typeof decode>> & {time:number;akamai:boolean;fastly:boolean;mode:import("../cdn").CDN};
 export function age(time:number) {
     const delta=Date.now()-time;
     return delta<0?"давность неизвестна":delta<1000?"только что":Math.floor(delta/1000)+" с назад";

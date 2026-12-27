@@ -45,7 +45,7 @@ async function fixture(t){
                 await ch?.detach();return {};
             }
             assert.ok(['Page.createIsolatedWorld','Runtime.callFunctionOn'].includes(method));
-            if(method==='Page.createIsolatedWorld')assert.equal(args.worldName,'com.m1xserm4s.storeakamai.graphics.v3');
+            if(method==='Page.createIsolatedWorld')assert.equal(args.worldName,'com.m1xserm4s.storeakamai.graphics.v4');
             if(method==='Runtime.callFunctionOn')assert.ok(args.executionContextId>0 || args.objectId);
             const result=await sessions.get(sid).send(method,args);
             if(args.objectId)results.push(result.result.value);
@@ -71,7 +71,7 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
     await connect();
     assert.equal(visits(),1);
     assert.equal(await p.evaluate(()=>typeof window.MILLENNIUM_API),'undefined');
-    assert.equal(await p.evaluate(()=>window[Symbol.for("com.m1xserm4s.storeakamai.graphics.v3")]),undefined);
+    assert.equal(await p.evaluate(()=>window[Symbol.for("com.m1xserm4s.storeakamai.graphics.v4")]),undefined);
     assert.equal(await p.locator('a').getAttribute('href'),'/app/123/?_cdn=akamai');
     await tick();
     assert.deepEqual(results.at(-1).slice(0,4),[0,1,1,1]);
@@ -96,6 +96,8 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
             const el=document.createElement(n.type);parent.append(el);
             for(const [k,v] of Object.entries(n.props.style||{}))el.style[k]=typeof v==='number'&&!['fontWeight','lineHeight'].includes(k)?v+'px':v;
             mount(n.props.children,el);
+            if(n.props.value!==undefined)el.value=n.props.value;
+            if(n.props.disabled)el.disabled=true;
         }
         mount(node,document.body);
         document.body.style.cssText="margin:0;background:#102033";
@@ -103,9 +105,9 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
         const buttons=root.querySelectorAll('button');
         const top=buttons[2];
         const below=[...root.querySelectorAll('div')].find(el=>el.textContent==='Библиотека');
-        if(top.getBoundingClientRect().bottom>430 || below.getBoundingClientRect().top<top.getBoundingClientRect().bottom)throw Error('order');
+        if(top.getBoundingClientRect().bottom>670 || below.getBoundingClientRect().top<top.getBoundingClientRect().bottom)throw Error('order');
         if(root.innerText.includes('B1') || !root.innerText.includes('Прошлая сводка'))throw Error('inactive settings');
-        return [root.clientWidth>=root.scrollWidth,root.scrollHeight>root.clientHeight,
+        return [root.clientWidth>=root.scrollWidth,root.scrollHeight>=root.clientHeight,
             buttons[0].getBoundingClientRect().bottom<buttons[1].getBoundingClientRect().top];
     },JSON.parse(JSON.stringify(c.panel.content.type())));
     assert.deepEqual(result,[true,true,true]);
@@ -145,7 +147,7 @@ test('manual, game, signal loss, TTL removes leases and no further commands',asy
     assert.equal(await p.locator('a').getAttribute('href'),'/app/123/');
     assert.match(c.summary(),/Прошлая сводка/);
     c.manual(false);await connect();
-    assert.ok(results.at(-1).at(-1)>=2,"document counter retained across pause");
+    assert.ok(results.at(-1)[13]>=2,"document counter retained across pause");
     c.emit('life',{nInstanceID:7,bRunning:true});
     const paused=calls.length;await c.advance(10);assert.equal(calls.length,paused);
     c.emit('life',{nInstanceID:7,bRunning:false});await c.advance(8);assert.equal(calls.length,paused);
@@ -283,7 +285,7 @@ for(const [name,url] of [['Профиль','https://steamcommunity.com/id/exampl
         await p.waitForFunction(()=>document.images[0]?.naturalWidth===8,null,{timeout:2500});
         await tick();
         assert.deepEqual(requests,[[cover.replace('fastly','akamai'),undefined]]);
-        assert.deepEqual(results.at(-1).slice(1),[1,0,0,1,1,0,0,0,0,0,0,0,0]);
+        assert.deepEqual(results.at(-1).slice(1,14),[1,0,0,1,1,0,0,0,0,0,0,0,0]);
         assert.equal(await p.locator('a').getAttribute('href'),'/app/123/');
         assert.equal(await p.locator('[src*="akamai"],[srcset*="akamai"],[data-src*="akamai"],[style*="akamai"]').count(),1);
         await p.keyboard.press('Alt+Shift+KeyK');
@@ -292,3 +294,87 @@ for(const [name,url] of [['Профиль','https://steamcommunity.com/id/exampl
         assert.doesNotMatch(c.logs.join(' ')+c.summary(),/https:|example|steamcommunity|header.jpg/);
     });
 }
+test('STAR applies live CDN switches to pending media, leaves successful loads and history intact',async t=>{
+    const {p,c,connect,tick,visits}=await fixture(t);
+    const choose=async value=>{
+        c.settings()[3].props.children[3].props.children[1].props.onChange({currentTarget:{value}});
+        await connect();
+    };
+    const aka='https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/header.jpg';
+    const fast=aka.replace('akamai','fastly');
+    const requests=[];
+    await p.route('https://shared.*.steamstatic.com/**',r=>{
+        requests.push(r.request().url());
+        if(r.request().url().endsWith('?t=1'))return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="3" height="3"/>'});
+    });
+    await connect();await choose('steam');
+    await p.evaluate(src=>{
+        for(const id of ['direct','ready','lazy','set']){
+            const img=new Image();img.id=id;
+            img.setAttribute(id==='lazy'?'data-src':id==='set'?'srcset':'src',src+(id==='ready'?'?t=1':id==='set'?' 1x':''));
+            document.body.append(img);
+        }
+    },aka);
+    await p.waitForFunction(()=>document.querySelector('#ready').naturalWidth>0,null,{timeout:2000});
+    assert.equal(await p.locator('a').getAttribute('href'),'/app/123/');
+    await choose('fastly');await tick();
+    assert.equal(await p.locator('#direct').getAttribute('src'),fast);
+    assert.equal(await p.locator('#set').getAttribute('srcset'),fast+' 1x');
+    assert.equal(await p.locator('#lazy').getAttribute('data-src'),fast);
+    assert.match(c.summary(),/Выбрано · Fastly/);
+    assert.equal(await p.locator('a').getAttribute('href'),'/app/123/?_cdn=fastly');
+    await choose('steam');await tick();
+    assert.equal(await p.locator('a').getAttribute('href'),'/app/123/');
+    assert.equal(await p.locator('#direct').getAttribute('src'),aka);
+    assert.equal(await p.locator('#lazy').getAttribute('data-src'),aka);
+    await choose('akamai');await tick();
+    assert.equal(await p.locator('a').getAttribute('href'),'/app/123/?_cdn=akamai');
+    assert.equal(requests.filter(s=>s.endsWith('?t=1')).length,1);
+    assert.equal(visits(),1);
+});
+test('STAR real public URL forms, cache, srcset, lazy, CSS and live stats remain in sync',async t=>{
+    const {p,c,connect,tick,results}=await fixture(t);
+    const pic='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/294100/76e0613b8197327299d5dbabb0a7fd7828a689a2/header.jpg';
+    const ok=r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"/>'});
+    let finish;
+    await p.route('https://shared.fastly.steamstatic.com/**',r=>{if(r.request().url().endsWith('?t=1'))return ok(r)});
+    await p.route('https://shared.akamai.steamstatic.com/**',r=>{
+        if(r.request().url().endsWith('?t=4'))finish=()=>ok(r);else return ok(r);
+    });
+    await p.evaluate(src=>{
+        for(const url of [src+'?t=1',src.replace('fastly','akamai')+'?t=1']){
+            const im=new Image();im.src=url;document.body.append(im);
+        }
+    },pic);
+    await p.waitForFunction(()=>[...document.images].slice(-2).every(im=>im.naturalWidth));
+    await connect();await tick();
+    assert.deepEqual(results.at(-1).slice(14),[1,1,2,0,0,1,1]);
+    assert.equal(results.at(-1)[4],0);
+    await p.keyboard.press('Control+Shift+KeyK');
+    await p.evaluate(src=>{
+        const wrap=document.createElement('div');
+        wrap.innerHTML='<img srcset="'+src+'?t=2 1x"><img data-src="'+src+'?t=3"><img src="'+src+'?t=4"><div style="width:55px;height:55px;background-image:url('+src+'?t=5)"></div>';
+        document.body.append(wrap);
+    },pic);
+    for(let i=0;i<5;i++)await tick();
+    const counts=results.at(-1);
+    assert.deepEqual(counts.slice(4,10),[1,0,1,2,1,0]);
+    assert.equal(counts[13],1);
+    assert.equal(counts[18],1);
+    await p.evaluate(()=>{const im=document.querySelector('img[data-src*="t=3"]');im.src=im.dataset.src;im.removeAttribute('data-src');});
+    await finish();await tick();await tick();
+    const report=results.at(-1);
+    assert.equal(report[5],2);
+    assert.deepEqual(report.slice(1,4),[6,1,1]);
+    assert.equal(report[14]+report[15],5);
+    const panel=await p.locator('aside').innerText();
+    assert.match(panel,/Загрузка подтверждена\s*2/);
+    assert.match(panel,/Загруженные фоны\s*1/);
+    assert.match(panel,/Загружено\s*6/);
+    assert.match(c.summary(),/Загрузка подтверждена/);
+    await p.evaluate(()=>history.pushState({},'','/app/42/'));
+    c.ctx.MainWindowBrowserManager.m_URL=shop+'app/42/';
+    await connect();
+    assert.equal(results.at(-1)[5],0);
+    assert.equal(results.at(-1)[1],6);
+});

@@ -20,7 +20,7 @@ export class Gate {
     private stopped = false;
     private ticket = 0;
     private request: number | null = null;
-    private previous = "";
+
     private lastWall = 0;
     manual = false;
     onPause?:()=>void;
@@ -159,10 +159,7 @@ export class Gate {
     report() {
         const state = this.status();
         if (state !== ACTIVE) this.onPause?.();
-        if (state !== this.previous) {
-            this.previous = state;
-            console.log(state);
-        }
+
     }
 
     stop() {

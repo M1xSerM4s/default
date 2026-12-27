@@ -35,7 +35,7 @@ export function surface(url:URL):Surface | null {
             /(?:token|secret|session|signature|password|[a-z0-9]{32})/i.test(path) || url.hash) return null;
         for (const [key,v] of url.searchParams) {
             if (key==="l" && /^[a-z]{2,16}$/.test(v) || key==="p" && /^\d{1,6}$/.test(v) ||
-                key==="snr" && /^[0-9_]{1,60}$/.test(v) || key==="_cdn" && v==="akamai") continue;
+                key==="snr" && /^[0-9_]{1,60}$/.test(v) || key==="_cdn" && (v==="akamai" || v==="fastly")) continue;
             return null;
         }
         return store?"wishlist":"profile";

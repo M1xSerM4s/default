@@ -1,7 +1,7 @@
 [plugin]
 id = "com.m1xserm4s.storeakamai"
 name = "Store Akamai"
-version = "0.3.1"
+version = "0.4.0"
 author = "M1xSerM4s"
 description = "Графика магазина, библиотеки и сообщества Steam с паузой на время игр."
 

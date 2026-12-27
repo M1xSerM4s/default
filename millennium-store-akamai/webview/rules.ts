@@ -1,3 +1,4 @@
+import {validCDN,type CDN} from "../cdn.ts";
 import {pageKey} from "./address.ts";
 const store = "https://store.steampowered.com";
 const keys = new Set(("snr l cc term tags sort_by page p start count category1 category2 category3 " +
@@ -28,9 +29,9 @@ function publicPath(path: string) {
 }
 
 // Never reconstruct the query with URLSearchParams: retain order and encoding.
-export function prepare(raw: string): string | null {
+export function prepare(raw: string, mode:CDN="akamai"): string | null {
     try {
-        if (!raw || raw.length > 4096 || /[\s\p{C}\\<>"]|%(?![a-f\d]{2})/iu.test(raw)) return null;
+        if (!validCDN(mode) || mode==="steam" || !raw || raw.length > 4096 || /[\s\p{C}\\<>"]|%(?![a-f\d]{2})/iu.test(raw)) return null;
         const local = raw.startsWith(store + "/") ? raw.slice(store.length) : raw;
         if (!local.startsWith("/") || local.startsWith("//")) return null;
         const hash = raw.indexOf("#");
@@ -54,12 +55,12 @@ export function prepare(raw: string): string | null {
                     /[a-z\d]{32,}/i.test(value)) return null;
                 if (key !== "_cdn") fields.push(pair);
                 else {
-                    if (!marked) fields.push("_cdn=akamai");
+                    if (!marked) fields.push("_cdn="+mode);
                     marked = true;
                 }
             }
         }
-        if (!marked) fields.push("_cdn=akamai");
+        if (!marked) fields.push("_cdn="+mode);
         return path + "?" + fields.join("&") + fragment;
     } catch { return null; }
 }
@@ -81,23 +82,31 @@ function image(raw: string, market=false): string | null {
         ? akamai + suffix : null;
 }
 
-export function picture(raw: string, set: boolean, market=false): string | null {
-    if (raw.length > 4096 || /[\r\n]/.test(raw)) return null;
-    if (!set) return image(raw,market);
+export function picture(raw: string, set: boolean, market=false, mode:CDN="akamai"): string | null {
+    if (!validCDN(mode) || mode==="steam" || raw.length > 4096 || /[\r\n]/.test(raw)) return null;
+    // Validate each entire candidate against the original one-way allowlist.
+    function map(url:string) {
+        const canonical=url.replace(".akamai.steamstatic.com/",".fastly.steamstatic.com/");
+        const other=image(canonical,market);
+        if (!other || (url!==canonical && url!==other)) return null;
+        return mode==="fastly"?canonical:other;
+    }
+    if (!set) {const to=map(raw);return to===raw?null:to;}
+    let changed=false;
     const result: string[] = [];
     for (const part of raw.split(",")) {
         const m = /^(\S+)(\s+(?:\d+w|\d+(?:\.\d+)?x))?$/.exec(part.trim());
         if (!m) return null;
-        const rewritten = image(m[1],market) ?? (m[1].startsWith(akamai + "/") &&
-            image(fast + m[1].slice(akamai.length)) === m[1] ? m[1] : null);
+        const rewritten=map(m[1]);
+        if(rewritten!==m[1]) changed=true;
         if (!rewritten) return null;
         result.push(rewritten + (m[2] ?? ""));
     }
-    return raw.includes(".fastly.steamstatic.com/") ? result.join(", ") : null;
+    return changed ? result.join(", ") : null;
 }
 
 // Accept one CSSOM URL only. Never rewrite the entire style attribute.
-export function background(value: string, market=false) {
+export function background(value: string, market=false, mode:CDN="akamai") {
     const match = /^url\(\s*(["']?)(https:\/\/[^\s"')]+)\1\s*\)$/.exec(value);
-    return match ? picture(match[2],false,market) : null;
+    return match ? picture(match[2],false,market,mode) : null;
 }

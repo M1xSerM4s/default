@@ -6,7 +6,7 @@ export const query=(q,file='build/'+id+'.star')=>execFileSync(process.execPath,[
     'node_modules/@steambrew/starlight/bin/starlight.js','-i',file,'-q',q
 ],{encoding:'utf8'});
 
-export async function client() {
+export async function client(config={get:async()=>undefined,set:async()=>{}},identity={}) {
     const handlers=new Map(), logs=[];
     const state={now:0,running:[],actions:[],any:false,ready:true, handlers, logs};
     const register=key=>fn=>{
@@ -15,21 +15,21 @@ export async function client() {
         return {unregister(){ handlers.delete(key); }};
     };
     const jsx=(type,props)=>({type,props});
-    const ctx={URL,setTimeout,clearTimeout,
+    const ctx={URL,AbortController,setTimeout,clearTimeout,
         performance:{now:()=>state.now},Date:{now:()=>state.now},
-        SteamClient:{
+        App:identity.app,SteamClient:{User:identity.user,
             GameSessions:{RegisterForAppLifetimeNotifications:register('life')},
             Apps:{GetActiveGameActions:()=>state.actions, RegisterForGameActionStart:register('start'),
                 RegisterForGameActionEnd:register('end')}
         },
         appStore:{get m_bIsInitialized(){return state.ready;}},
-        SteamUIStore:{get RunningApps(){return state.running;},IsAnyAppRunning:()=>state.any},
+        SteamUIStore:{GetShowingLockScreen:()=>identity.locked??false,get RunningApps(){return state.running;},IsAnyAppRunning:()=>state.any},
         __millennium_plugin_console_binding__:s=>logs.push(JSON.parse(s).message),
         setInterval(fn,ms){ if(ms===500)state.poll=fn; return 1; }, clearInterval(){},
         addEventListener(type,fn){state[type]=fn;},
         removeEventListener(type){delete state[type];},
         SP_REACT:{useState:v=>[v,()=>{}],useEffect(){}},SP_JSX_FACTORY:{jsx,jsxs:jsx},
-        MILLENNIUM_API:{definePlugin:fn=>fn, Field:'field',ToggleField:'toggle'},
+        MILLENNIUM_API:{pluginConfig:config,definePlugin:fn=>fn, Field:'field',ToggleField:'toggle'},
         Millennium:{exposeObj(){}},MILLENNIUM_BACKEND_IPC:{postMessage(){}}
     };
     ctx.window=ctx;
@@ -92,7 +92,7 @@ export async function driven(){
                     window.mode==='bad'?{type:'string',value:true}:window.mode!=='deny'&&window.mode!=='error');
                 if(typeof ok==='function')ok=await ok();
                 if(request!==order || !ok || ok!==true)return;
-                const result=renew(url,sent,false);
+                const result=renew(url,sent,false,window.cdn);
                 if(Array.isArray(result)){window.calls++;window.counts=result;}
             }catch{}
         }

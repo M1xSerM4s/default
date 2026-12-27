@@ -1,3 +1,4 @@
+import {hostNote,type CDN} from "../cdn";
 import { covers,popup } from "../stats";
 import { Router } from "millennium";
 import { shortcut } from "../shortcut";
@@ -13,7 +14,7 @@ type Instance = {
     IsMainDesktopWindow?():boolean;
     IsOverlayWindow?():boolean;
 };
-const selector = 'img[src^="https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/"]:not([srcset])';
+const selector = ["fastly","akamai"].map(s=>'img[src^="https://shared.'+s+'.steamstatic.com/store_item_assets/steam/apps/"]:not([srcset])').join(",");
 const rootClass="div.vkanknXlxnc-";
 // Steam keeps a hidden library mounted under other tabs. Only the wrapper
 // for the active library route receives this additional class.
@@ -48,7 +49,7 @@ function visible(el:HTMLElement,wrapper:boolean) {
     return typeof el.checkVisibility!=="function" || el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
 }
 
-export function library(permitted:()=>boolean) {
+export function library(permitted:()=>boolean,choice:()=>CDN) {
     let root:HTMLElement | undefined, win:Desktop | undefined;
     let observer:MutationObserver | undefined, viewport:IntersectionObserver | undefined;
     let badge:ReturnType<typeof popup> | undefined, total=0, restored=0, nextScan=0;
@@ -56,7 +57,19 @@ export function library(permitted:()=>boolean) {
     function status() {
         return {lastSeen,lastState,total,restored};
     }
-    const edits=new WeakMap<Element,{before:string;after:string}>();
+    const edits=new WeakMap<Element,{before:string;after:string;mode:CDN}>();
+    function switchMode(){
+        stop();
+    }
+    function detail(){
+        let a=0,f=0;
+        root?.querySelectorAll<HTMLImageElement>(selector).forEach(img=>{
+            const src=img.currentSrc || img.src;
+            if(picture(src,false,false,"akamai"))f++;
+            if(picture(src,false,false,"fastly"))a++;
+        });
+        return hostNote(choice(),a,f);
+    }
     function clear() { badge?.el.remove(); badge=undefined; }
     function stop() {
         if (!win) return;
@@ -82,7 +95,7 @@ export function library(permitted:()=>boolean) {
         if (!shortcut(e) || !valid()) return;
         clear();
         badge=popup(win!.document,"Библиотека · распознана",[covers(total,restored)],
-            "Плагин активен. Подстановка адреса не гарантирует загрузку.",clear);
+            detail(),clear);
         root!.append(badge.el);
         badge.focus();
     }
@@ -92,13 +105,22 @@ export function library(permitted:()=>boolean) {
         if (old && e.target.getAttribute("src")===old.after) {e.target.src=old.before;restored++;}
     }
     function scan(node:Element) {
-        if (node.matches(selector)) viewport?.observe(node);
-        node.querySelectorAll(selector).forEach(el=>viewport?.observe(el));
+        function watch(el:Element) {
+            const img=el as HTMLImageElement;
+            const old=edits.get(img);
+            if(old && old.mode!==choice()){
+                if(!(img.complete && img.naturalWidth) && img.src===old.after) img.src=old.before;
+                edits.delete(img);
+            }
+            viewport?.observe(el);
+        }
+        if(node.matches(selector))watch(node);
+        node.querySelectorAll(selector).forEach(watch);
     }
     function tick() {
         try {
             if (!permitted()) { stop(); return; }
-            if (win && valid()) { lastSeen=Date.now(); badge?.update([covers(total,restored)]); return; }
+            if (win && valid()) { lastSeen=Date.now(); badge?.update([covers(total,restored)],detail()); return; }
             const target=focused();
             if (!target) return;
             const {w,wrapper}=target;
@@ -122,9 +144,9 @@ export function library(permitted:()=>boolean) {
                         img.closest("form,button,[contenteditable],[role=dialog],dialog,video,audio,picture") ||
                         img.complete && img.naturalWidth) continue;
                     const before=img.getAttribute("src")!;
-                    const after=picture(before,false);
+                    const after=picture(before,false,false,choice());
                     if (!after) continue;
-                    edits.set(img,{before,after});
+                    edits.set(img,{before,after,mode:choice()});
                     img.src=after;
                     total++;
                     viewport?.unobserve(img);
@@ -159,5 +181,5 @@ export function library(permitted:()=>boolean) {
             lastSeen=Date.now();
         } catch { stop(); }
     }
-    return {tick,stop,status};
+    return {tick,stop,status,switchMode};
 }

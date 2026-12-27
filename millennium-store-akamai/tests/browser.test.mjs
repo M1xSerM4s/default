@@ -187,7 +187,7 @@ test('trusted click repairs a reverted sale card, one native navigation',async t
 });
 test('paused capture removed and diagnostics only from a trusted shortcut',async t=>{
     const {page:p}=await fixture(t);await waitHref(p,prepared);
-    const badge=p.getByText('Store Akamai 0.3.1',{exact:false});
+    const badge=p.getByText('Store Akamai 0.4.0',{exact:false});
     await p.keyboard.press('Alt+Shift+KeyK');
     assert.match(await p.locator('aside').innerText({timeout:1500}),/Ссылки подготовлены\s*1/);
     await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
@@ -295,7 +295,7 @@ test('trusted Ctrl and Alt shortcuts leave default behavior alone and avoid fiel
         window.addEventListener('keydown',e=>{if(e.code==='KeyK')window.prevented.push(e.defaultPrevented)});
         document.body.insertAdjacentHTML('beforeend','<input>');
     });
-    const badge=p.getByText('Store Akamai 0.3.1',{exact:false});
+    const badge=p.getByText('Store Akamai 0.4.0',{exact:false});
     await p.locator('input').focus();await p.keyboard.press('Control+Shift+KeyK');
     assert.equal(await badge.count(),0);
     await p.locator('input').blur();
@@ -322,4 +322,29 @@ test('dormant webview recovers on focus only after new checks, hidden security f
     await p.waitForTimeout(450);assert.equal(await link(p),plain);
     await p.evaluate(()=>{document.querySelector('input').remove();window.dispatchEvent(new Event('focus'))});
     await waitHref(p,prepared);
+});
+test('STAR delayed currentSrc, same node rescanned, cached and restored image counts',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(src=>{
+        const im=new Image();
+        window.im=im;
+        Object.defineProperty(im,'currentSrc',{configurable:true,get:()=>''});
+        im.src=src;document.body.append(im);
+    },image);
+    await p.waitForFunction(()=>im.complete && im.naturalWidth && im.src.includes('akamai'));
+    assert.equal(await p.evaluate(()=>counts[5]),0);
+    await p.evaluate(()=>delete im.currentSrc);
+    await p.waitForFunction(()=>counts[5]===1,null,{timeout:1700});
+    await p.evaluate(()=>{im.setAttribute('style','display:block');im.dispatchEvent(new Event('load'));document.body.append(im);});
+    await p.waitForTimeout(700);
+    assert.deepEqual(await p.evaluate(()=>[counts[1],counts[4],counts[5],counts[14],counts[15],counts[19],counts[20]]),[1,1,1,1,0,0,1]);
+    await p.evaluate(()=>im.remove());await p.waitForTimeout(400);
+    assert.deepEqual(await p.evaluate(()=>[counts[1],counts[5],counts[14],counts[20]]),[0,1,0,0]);
+});
+test('STAR failed substitute restores exactly once, counters persist on normal heartbeat',async t=>{
+    const {page:p}=await fixture(t,{fail:true});await waitHref(p,prepared);
+    await p.evaluate(src=>{const im=new Image();im.src=src;document.body.append(im);},image);
+    await p.waitForFunction(()=>counts[9]===1 && counts[1]===1,null,{timeout:2500});
+    await p.waitForTimeout(700);
+    assert.deepEqual(await p.evaluate(()=>[counts[4],counts[5],counts[9],counts[15],counts[20]]),[1,0,1,1,1]);
 });

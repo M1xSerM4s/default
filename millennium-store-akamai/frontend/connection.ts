@@ -1,3 +1,5 @@
+import type {CDN} from "../cdn";
+import type {journal} from "./journal";
 import {MillenniumChromeDevToolsProtocol,Router} from "millennium";
 import {surface} from "../webview/surfaces";
 import {pageKey,requested} from "../webview/address";
@@ -8,7 +10,7 @@ type Manager={DisplayURL?:string;m_URL?:string;m_bLoading?:boolean;m_URLRequeste
     m_lastLocation?:{pathname:string}};
 type Desktop={BrowserWindow:Window;BIsOverlayPath():boolean;IsMainDesktopWindow():boolean;IsOverlayWindow():boolean};
 type Match={url:string;desktop:Window;loading:boolean;route:object};
-type Session=Match & {id:string;handle?:string};
+type Session=Match & {id:string;handle?:string;marker:object};
 type Target={type:string;targetId:string;url:string;urlFragment?:string;subtype?:string;openerId?:string};
 function targetMatches(item:Target,expected:string) {
     if(item.type!=="page" || item.subtype || item.openerId || !item.targetId || typeof item.url!=="string") return false;
@@ -39,7 +41,7 @@ function select():Match|Stage {
 }
 
 let api:MillenniumChromeDevToolsProtocol|undefined;
-export function connection(permitted:()=>boolean,auto:()=>boolean) {
+export function connection(permitted:()=>boolean,auto:()=>boolean,choice:()=>CDN,log:ReturnType<typeof journal>) {
     let session:Session|undefined, sample:Sample|undefined;
     let idle:Match|undefined;
     let lastIssue:Stage|undefined;
@@ -47,7 +49,7 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
     const mark=(next:Stage)=>{
         if(next==="OK") lastIssue=undefined;
         else if(!["P0","B1","B2","B3"].includes(next)) lastIssue=next;
-        if(stage!==next) {stage=next; console.log("[Store Akamai] "+next);}
+        stage=next;
     };
     const detach=(id:string)=>{
         // Teardown only. No page command is needed for expiry.
@@ -72,7 +74,8 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
         if(idle) {idle=undefined;until=failures=0;}
         if(Date.now()<until) return;
         if(session && (session.url!==match.url || session.desktop!==match.desktop)) drop();
-        const generation=revision;
+        const generation=revision,mode=choice();
+        const token=surface(new URL(match.url))==="store"?log.ticket():undefined;
         const live=()=>{
             if(stopped || generation!==revision || !permitted()) return false;
             const current=select();
@@ -111,12 +114,12 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
                 const targetId=matches[0].targetId;
                 const result=await wait(api.send("Target.attachToTarget",{targetId,flatten:true}),true);
                 if(!result.sessionId) throw new Error();
-                session={...match,id:result.sessionId};
+                session={...match,id:result.sessionId,marker:{}};
                 error="C1";
                 // Chromium uses the top-level page target id as the main frame id.
                 // A mismatch fails closed. Do not enumerate child frames.
                 const world=await wait(api.send("Page.createIsolatedWorld",{
-                    frameId:targetId,worldName:"com.m1xserm4s.storeakamai.graphics.v3"
+                    frameId:targetId,worldName:"com.m1xserm4s.storeakamai.graphics.v4"
                 },session.id));
                 if(!Number.isSafeInteger(world.executionContextId) || world.executionContextId<=0) throw new Error();
                 error="C2";
@@ -133,8 +136,8 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
             // the default context, even when the next URL is identical.
             const sent=Date.now();
             const reply=await wait(api.send("Runtime.callFunctionOn",{
-                objectId:session.handle,functionDeclaration:"function(url,time,show){return this(url,time,show)}",
-                arguments:[{value:match.url},{value:sent},{value:auto()}],returnByValue:true,silent:true
+                objectId:session.handle,functionDeclaration:"function(url,time,show,cdn){return this(url,time,show,cdn)}",
+                arguments:[{value:match.url},{value:sent},{value:auto()},{value:mode}],returnByValue:true,silent:true
             },session.id));
             if(reply.exceptionDetails || Date.now()<sent || Date.now()-sent>=850) throw new Error();
             const value=reply.result?.value;
@@ -146,11 +149,13 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
             }
             const data=decode(value);
             if(!data) throw new Error();
-            sample={...data,time:sent,akamai:requested(match.url)};
+            if(token!==undefined && value[0]===0)log.record(token,session.marker,mode,data.counts);
+            sample={...data,time:sent,mode,fastly:new URL(match.url).searchParams.get("_cdn")==="fastly",akamai:requested(match.url)};
             failures=0;mark("OK");
         } catch {
             drop();
             if(generation===revision && !stopped) {
+                if(token!==undefined && live())log.record(token,undefined,mode,undefined,error);
                 mark(error);
                 failures++;
                 until=Date.now()+Math.min(5000,250*2**Math.min(5,failures-1));

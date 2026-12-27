@@ -1,3 +1,4 @@
+import type {CDN} from "../cdn";
 import type {Counts} from "../stats";
 
 // Both the CSS prefilter and the whole-address check must pass before a
@@ -11,7 +12,7 @@ export function isCover(img:HTMLImageElement) {
         !img.closest("picture,form,button,dialog,[role=dialog],[contenteditable],video,audio,[onclick],[data-chat],.playerAvatar,.avatar") &&
         cover.test(img.getAttribute("src")!);
 }
-export function coverMode(counts:Counts,allowed:()=>boolean) {
+export function coverMode(counts:Counts,allowed:()=>boolean,mode:CDN) {
     const edits=new WeakMap<HTMLImageElement,{before:string;after:string;done:boolean}>();
     const visible=new IntersectionObserver(entries=>{
         if(!allowed()) return;
@@ -20,7 +21,7 @@ export function coverMode(counts:Counts,allowed:()=>boolean) {
             if(!entry.isIntersecting || !entry.intersectionRect.width || !entry.intersectionRect.height ||
                 !isCover(img) || img.complete && img.naturalWidth || edits.has(img)) continue;
             const before=img.getAttribute("src")!;
-            const after=before.replace("shared.fastly.","shared.akamai.");
+            const after=mode==="steam"?before:before.replace(/^https:\/\/shared\.(fastly|akamai)\./,"https://shared."+mode+".");
             if(before===after){visible.unobserve(img);continue;}
             visible.unobserve(img);
             edits.set(img,{before,after,done:false});
@@ -34,7 +35,7 @@ export function coverMode(counts:Counts,allowed:()=>boolean) {
         const prior=edits.get(img);
         if(prior && [prior.before,prior.after].includes(img.getAttribute("src")!))return;
         edits.delete(img);
-        if((!img.complete || !img.naturalWidth) && img.getAttribute("src")!.startsWith("https://shared.fastly."))visible.observe(img);
+        if((!img.complete || !img.naturalWidth) && mode!=="steam")visible.observe(img);
     }
     function result(img:HTMLImageElement,success:boolean) {
         const change=edits.get(img);
@@ -43,5 +44,14 @@ export function coverMode(counts:Counts,allowed:()=>boolean) {
         if(success && img.naturalWidth)counts.confirmed++;
         else {img.src=change.before;counts.restored++;}
     }
-    return {edit,result,detach:(el:Element)=>visible.unobserve(el),reset:()=>visible.disconnect()};
+    function switchTo(next:CDN) {
+        mode=next;
+        document.querySelectorAll<HTMLImageElement>(coverSelector).forEach(img=>{
+            const e=edits.get(img);
+            if(e && !e.done && isCover(img) && !(img.complete && img.naturalWidth) && img.getAttribute("src")===e.after)
+                img.src=e.before;
+            edits.delete(img);
+        });
+    }
+    return {switchTo,edit,result,detach:(el:Element)=>visible.unobserve(el),reset:()=>visible.disconnect()};
 }

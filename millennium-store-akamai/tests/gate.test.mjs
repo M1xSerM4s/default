@@ -5,7 +5,7 @@ import {client,id,query} from './package.mjs';
 test('STAR: expected metadata, lifecycle and client only',()=>{
     const meta=JSON.parse(query('metadata'));
     assert.equal(meta.id,id);
-    assert.equal(meta.version,'0.3.1');
+    assert.equal(meta.version,'0.4.0');
     assert.equal(meta.entry,'backend/main.lua');
     assert.match(query('backend:backend/main.lua'),/ready/);
     for(const key of ['frontend']) {
@@ -24,7 +24,7 @@ test('initial hold and minimum information',async()=>{
     assert.deepEqual([...c.handlers.keys()],['life','start','end']);
     assert.deepEqual(Object.keys(c.ctx.PLUGIN_LIST[id]).filter(k=>!k.startsWith('__') && k!=='default'),[]);
     await c.advance(10);
-    assert.deepEqual(c.logs,['Ожидание — 4 с','Активен','[Store Akamai] B0']);
+    assert.deepEqual(c.logs,[]);
 });
 test('game already running, minimized, multiple apps, incomplete overview',async()=>{
     const c=await client();

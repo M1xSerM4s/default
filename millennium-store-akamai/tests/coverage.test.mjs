@@ -60,6 +60,8 @@ test('Workshop visible original timeout and CSS fallback keep exact queries, no 
     assert.equal(await p.locator('a').getAttribute('href'),'/app/620/');
     await p.keyboard.press('Alt+Shift+KeyK');
     assert.match(await p.locator('body').innerText(),/Резерв применён\s*2/);
+    await p.waitForFunction(()=>counts[12]===2,null,{timeout:1500});
+    assert.deepEqual(await p.evaluate(()=>counts.slice(10,13)),[1,2,2]);
 });
 test('healthy CSS and IMG have no alternative traffic after deadline',async t=>{
     const {p,urls}=await page(t,'/workshop/',`<img width=80 height=80 src="${art}"><div class="itemPreviewHolder" style="width:80px;height:80px;background:url('${bg}')"></div>`);
@@ -152,7 +154,7 @@ async function desktop(t) {
         const jsx=(type,props)=>({type,props});
         window.SP_REACT={useState:v=>[v,()=>{}],useEffect(){}};
         window.SP_JSX_FACTORY={jsx,jsxs:jsx};
-        window.MILLENNIUM_API={definePlugin:fn=>fn,Field:'field',ToggleField:'toggle',
+        window.MILLENNIUM_API={pluginConfig:{get:async()=>undefined},definePlugin:fn=>fn,Field:'field',ToggleField:'toggle',
             Router:{WindowStore:{SteamUIWindows:[view]}}};
         window.Millennium={exposeObj(){}};
         window.MILLENNIUM_BACKEND_IPC={postMessage(){}};
@@ -161,7 +163,7 @@ async function desktop(t) {
     return p;
 }
 function libraryLabel() {
-    return JSON.stringify(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children.slice(7,10));
+    return JSON.stringify(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children.slice(8,11));
 }
 test('desktop SDK fallback requires unique focused main window, non-overlay, active and visible root',async t=>{
     const p=await desktop(t);
@@ -227,4 +229,24 @@ test('economy artwork requires market and exact path, no tokens, signatures, ava
     assert.equal(picture(url,false,true),url.replace('fastly','akamai'));
     for(const u of [url+'?signature=1',url+'/../other',url.replace('.com/','.com.evil/'),url.replace('community','avatars'),art,art+'&sig=1',img+'.mpd',img+'&token=1'])
         assert.equal(picture(u,false,true),null);
+});
+for(const mode of ['steam','fastly'])test('Workshop never invents or forces a backup in '+mode,async t=>{
+    const {p,urls}=await page(t,'/workshop/','','error');
+    await ready(p);await p.evaluate(cdn=>window.cdn=cdn,mode);await p.waitForTimeout(500);
+    await p.evaluate(src=>{const im=new Image(100,60);im.src=src;document.body.append(im);},art);
+    await p.waitForTimeout(1750);
+    assert.deepEqual(urls,[art]);
+    assert.deepEqual(await p.evaluate(()=>counts.slice(11,13)),[0,0]);
+    await p.keyboard.press('Control+Shift+KeyK');
+    assert.match(await p.locator('aside').innerText(),/Проверки резерва\s*—/);
+});
+test('library failure restored only once and live panel reflects both actions',async t=>{
+    const p=await desktop(t);
+    await p.route('https://shared.akamai.steamstatic.com/**',r=>r.abort());
+    await p.evaluate(()=>window.view.LocationPathName='/library/home');
+    await p.waitForTimeout(5100);
+    await p.keyboard.press('Control+Shift+KeyK');
+    await p.waitForTimeout(650);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+    assert.match(await p.locator('aside').innerText(),/Замены обложек\s*1\s*Возвраты обложек\s*1/);
 });

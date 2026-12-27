@@ -4,7 +4,7 @@ import {client,manager} from './package.mjs';
 import {decode} from '../frontend/diagnostics.ts';
 
 test('only a bounded numeric report can reach settings',()=>{
-    const good=[2,...Array(13).fill(1)];
+    const good=[2,...Array(20).fill(1)];
     assert.equal(decode(good).section,'Мастерская');
     for(const item of [null,[],{},good.slice(1),[...good,1],[9,...good.slice(1)],
         ...[null,NaN,Infinity,-1,1.5,'secret',false,{},[]].map(n=>[2,n,...good.slice(2)])])
@@ -73,7 +73,7 @@ for(const [label,targets,expected] of [
         };
         await c.advance(8);
         assert.equal(calls.length,expected==='C0'?2:1);
-        assert.ok(c.logs.at(-1).endsWith(expected));
+        assert.deepEqual(c.logs,[]);assert.ok(c.summary().includes(expected));
     });
 }
 test('hidden document receives no recurring commands until Steam changes route',async()=>{
