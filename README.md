@@ -1,12 +1,12 @@
 # Steam Store Akamai
 
-[Скачать ZIP для Windows 10/11 x64](https://github.com/M1xSerM4s/default/releases/download/v0.1.0/SteamStoreAkamai-0.1.0-win-x64.zip) · [SHA256](https://github.com/M1xSerM4s/default/releases/download/v0.1.0/SteamStoreAkamai-0.1.0-win-x64.zip.sha256) · [Выпуск v0.1.0](https://github.com/M1xSerM4s/default/releases/tag/v0.1.0)
+[Скачать ZIP для Windows 10/11 x64](https://raw.githubusercontent.com/M1xSerM4s/default/main/dist/SteamStoreAkamai-0.1.0-win-x64.zip) · [SHA256](https://raw.githubusercontent.com/M1xSerM4s/default/main/dist/SteamStoreAkamai-0.1.0-win-x64.zip.sha256)
 
 Утилита добавляет `_cdn=akamai` к адресу страницы игры в настольном клиенте Steam. В некоторых сетях это может ускорить загрузку скриншотов и трейлеров. Steam может игнорировать параметр. Версия 0.1.0 собрана в Codex Cloud и прошла автономные тесты. Работа с настоящим клиентом Steam на Windows ещё требует проверки.
 
 ## Как запустить
 
-1. Скачайте ZIP по ссылке выше. На странице выпуска он находится в разделе **Assets** под именем **SteamStoreAkamai-0.1.0-win-x64.zip**. В архивах **Source code** находятся исходники.
+1. Скачайте ZIP по ссылке выше. В репозитории он находится в папке **dist** под именем **SteamStoreAkamai-0.1.0-win-x64.zip**. В архивах **Source code** находятся исходники.
 2. При желании проверьте загрузку. Откройте PowerShell в папке с архивом и выполните `Get-FileHash .\SteamStoreAkamai-0.1.0-win-x64.zip -Algorithm SHA256`. Сравните значение Hash с первой строкой файла SHA256. При несовпадении не запускайте программу.
 3. Нажмите правой кнопкой мыши на архив и выберите **Извлечь всё**. Запустите Steam и **SteamStoreAkamai.exe** из распакованной папки. Установка, права администратора и автозагрузка не нужны. Используется встроенный в Windows .NET Framework 4.6 или новее. EXE не подписан, Windows может показать предупреждение.
 4. Найдите значок информации или предупреждения в трее возле часов, при необходимости раскройте скрытые значки. Наведите указатель для просмотра состояния. Правая кнопка открывает меню со статусом, **Ручной паузой** и **Выходом**. Повторный запуск показывает состояние уже работающей копии.
