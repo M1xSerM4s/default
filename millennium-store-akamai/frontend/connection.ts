@@ -1,14 +1,21 @@
 import {MillenniumChromeDevToolsProtocol,Router} from "millennium";
 import {surface} from "../webview/surfaces";
+import {pageKey,requested} from "../webview/address";
 import worker from "../build/worker";
 import {decode,Sample,Stage} from "./diagnostics";
 
 type Manager={DisplayURL?:string;m_URL?:string;m_bLoading?:boolean;m_URLRequested?:string;
     m_lastLocation?:{pathname:string}};
 type Desktop={BrowserWindow:Window;BIsOverlayPath():boolean;IsMainDesktopWindow():boolean;IsOverlayWindow():boolean};
-type Match={url:string;desktop:Window};
+type Match={url:string;desktop:Window;loading:boolean;route:object};
 type Session=Match & {id:string;handle?:string};
-type Target={type:string;targetId:string;url:string;subtype?:string;openerId?:string};
+type Target={type:string;targetId:string;url:string;urlFragment?:string;subtype?:string;openerId?:string};
+function targetMatches(item:Target,expected:string) {
+    if(item.type!=="page" || item.subtype || item.openerId || !item.targetId || typeof item.url!=="string") return false;
+    const fragment=item.urlFragment??"";
+    if(fragment && (!fragment.startsWith("#") || item.url.includes("#") && !item.url.endsWith(fragment)))return false;
+    return pageKey(item.url+(item.url.includes("#")?"":fragment))===expected;
+}
 function select():Match|Stage {
     try {
         const m=(window as Window & {MainWindowBrowserManager?:Manager}).MainWindowBrowserManager;
@@ -17,7 +24,7 @@ function select():Match|Stage {
         const url=m.DisplayURL ?? (m.m_bLoading?m.m_URLRequested:m.m_URL);
         if(!url) return "B0";
         const parsed=new URL(url);
-        if(parsed.href!==url || !surface(parsed) || /^\/(?:wishlist|id|profiles)(?:\/|$)/i.test(parsed.pathname)) return "B3";
+        if(parsed.href!==url || !surface(parsed)) return "B3";
         let main=window.SteamUIStore?.GetFocusedWindowInstance?.() as unknown as Desktop|undefined;
         if(!main) {
             const list=Router?.WindowStore?.SteamUIWindows?.filter(w=>w.BrowserWindow?.name==="SP Desktop_uid0");
@@ -27,13 +34,14 @@ function select():Match|Stage {
         if(!main || !desktop || desktop.name!=="SP Desktop_uid0" || desktop.closed ||
             desktop.document.hidden!==false || main.IsMainDesktopWindow?.()!==true ||
             main.IsOverlayWindow?.()!==false || main.BIsOverlayPath?.()!==false) return "B2";
-        return {url,desktop};
+        return {url:pageKey(url),desktop,loading:m.m_bLoading===true,route:m.m_lastLocation!};
     } catch {return "B2";}
 }
 
 let api:MillenniumChromeDevToolsProtocol|undefined;
 export function connection(permitted:()=>boolean,auto:()=>boolean) {
     let session:Session|undefined, sample:Sample|undefined;
+    let idle:Match|undefined;
     let lastIssue:Stage|undefined;
     let stage:Stage="P0", revision=0, pending=false, until=0, failures=0, stopped=false;
     const mark=(next:Stage)=>{
@@ -51,14 +59,18 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
         if(old) detach(old.id);
     }
     function pause() {
-        revision++;until=failures=0;
+        revision++;idle=undefined;until=failures=0;
         drop();mark("P0");
     }
     async function tick() {
         if(stopped || !permitted()) return;
-        if(pending || Date.now()<until) return;
+        if(pending) return;
         const match=select();
-        if(typeof match==="string") {drop();mark(match);return;}
+        if(typeof match==="string") {idle=undefined;until=failures=0;drop();mark(match);return;}
+        if(idle && idle.url===match.url && idle.desktop===match.desktop &&
+            idle.route===match.route && idle.loading===match.loading) return;
+        if(idle) {idle=undefined;until=failures=0;}
+        if(Date.now()<until) return;
         if(session && (session.url!==match.url || session.desktop!==match.desktop)) drop();
         const generation=revision;
         const live=()=>{
@@ -93,8 +105,7 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
                 error="T2";
                 // Only match metadata. Never visit other targets or retain the list.
                 const {targetInfos}=await wait(api.send("Target.getTargets",{filter:[{type:"page"}]}));
-                const matches=targetInfos.filter((item:Target)=>item.type==="page" && !item.subtype &&
-                    !item.openerId && item.url===match.url && item.targetId);
+                const matches=targetInfos.filter((item:Target)=>targetMatches(item,match.url));
                 if(matches.length!==1){error=matches.length?"T1":"T0";throw new Error();}
                 error="C0";
                 const targetId=matches[0].targetId;
@@ -128,12 +139,14 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
             if(reply.exceptionDetails || Date.now()<sent || Date.now()-sent>=850) throw new Error();
             const value=reply.result?.value;
             if(typeof value==="number") {
-                error=value===1?"D0":value===2?"D1":"D2";
+                error=value===1 || value===4?"D0":value===2?"D1":"D2";
+                // Stay dormant until Steam changes the route, loading state or focused window.
+                if(value===2 || value===4 || (value===1 && failures>=5)) idle=match;
                 throw new Error();
             }
             const data=decode(value);
             if(!data) throw new Error();
-            sample={...data,time:sent};
+            sample={...data,time:sent,akamai:requested(match.url)};
             failures=0;mark("OK");
         } catch {
             drop();
@@ -146,8 +159,10 @@ export function connection(permitted:()=>boolean,auto:()=>boolean) {
     }
     function view() {
         const elapsed=sample ? Date.now()-sample.time:Infinity;
-        const fresh=stage==="OK" && elapsed>=0 && elapsed<850;
-        return {lastIssue,stage:stage==="OK" && !fresh?"C3" as Stage:stage,sample,fresh};
+        const selected=stage==="OK" && session && permitted()?select():undefined;
+        const fresh=!!session && !!selected && typeof selected!=="string" && selected.desktop===session.desktop &&
+            selected.url===session.url && elapsed>=0 && elapsed<850;
+        return {lastIssue,stage:stage==="OK" && !fresh?"B1" as Stage:stage,sample,fresh};
     }
     return {tick,view,pause,stop(){stopped=true;pause();sample=undefined;}};
 }

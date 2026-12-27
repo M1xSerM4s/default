@@ -124,7 +124,7 @@ test('hidden tab stops its wakeups, fresh visible grant and lease loss',async t=
     await p.evaluate(()=>window.access=()=>Promise.reject(new Error()));
     await p.waitForFunction(src=>document.images[0].dataset.src===src,img,{timeout:1500});
 });
-for(const route of ['/chat/','/id/example/screenshots/','https://store.steampowered.com/wishlist/','/id/sample/inventory/','/market/myhistory/','/tradeoffer/new/','/my/','/workshop/?token=1','/account/','/login/','/profiles/12345678901234567/edit/','/workshop/browse/?browsefilter=mysubscriptions']){
+for(const route of ['/chat/','/id/example/edit/','https://store.steampowered.com/wishlist/?token=1','/id/sample/inventory/','/market/myhistory/','/tradeoffer/new/','/my/','/workshop/?token=1','/account/','/login/','/profiles/12345678901234567/edit/','/workshop/browse/?browsefilter=mysubscriptions']){
     test('no activation '+route,async t=>{
         const {p}=await page(t,route);await p.waitForTimeout(350);
         assert.equal(await p.evaluate(()=>window.calls),0);
@@ -161,7 +161,7 @@ async function desktop(t) {
     return p;
 }
 function libraryLabel() {
-    return JSON.stringify(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children.slice(6,9));
+    return JSON.stringify(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children.slice(7,10));
 }
 test('desktop SDK fallback requires unique focused main window, non-overlay, active and visible root',async t=>{
     const p=await desktop(t);

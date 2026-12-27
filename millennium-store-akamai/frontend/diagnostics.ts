@@ -2,7 +2,7 @@ import {labels,metrics,type Counts} from "../stats.ts";
 
 export const stages={
     P0:"Обработка приостановлена", B0:"Клиент не видит браузер",
-    B1:"Откройте магазин или сообщество", B2:"Главное окно не подтверждено",
+    B1:"Вкладка не активна", B2:"Главное окно не подтверждено",
     B3:"Раздел вне области обработки", A0:"API Millennium недоступен",
     A1:"API не ответил вовремя", T0:"Страница ещё не найдена",
     T1:"Несколько одинаковых страниц", T2:"Не удалось запросить список страниц",
@@ -20,7 +20,7 @@ export function decode(data:unknown) {
     keys.forEach((key,i)=>counts[key]=data[i+1]);
     return {section:labels[data[0]], counts};
 }
-export type Sample=NonNullable<ReturnType<typeof decode>> & {time:number};
+export type Sample=NonNullable<ReturnType<typeof decode>> & {time:number;akamai:boolean};
 export function age(time:number) {
     const delta=Date.now()-time;
     return delta<0?"давность неизвестна":delta<1000?"только что":Math.floor(delta/1000)+" с назад";

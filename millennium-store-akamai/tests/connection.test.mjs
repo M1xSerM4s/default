@@ -80,10 +80,12 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
     await p.setViewportSize({width:270,height:430});
     await p.keyboard.press('Control+Shift+KeyK');
     assert.ok(await p.locator('aside').evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight>el.clientHeight));
-    assert.match(await p.locator('aside').innerText(),/Ожидаются\s*1/);
+    assert.match(await p.locator('aside').innerText(),/Ожидают\s*1/);
     assert.match(c.summary(),/Магазин/);
     assert.doesNotMatch(c.logs.join(' '),/http|appid|\/app/);
-    const panel=await browser.newPage({viewport:{width:240,height:500}});
+    c.ctx.MainWindowBrowserManager.m_lastLocation.pathname="/settings/";
+    await tick();
+    const panel=await browser.newPage({viewport:{width:272,height:750}});
     t.after(()=>panel.close());
     // Render the packed JSX tree with its own style objects at minimum width.
     const result=await panel.evaluate(node=>{
@@ -96,13 +98,20 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
             mount(n.props.children,el);
         }
         mount(node,document.body);
+        document.body.style.cssText="margin:0;background:#102033";
         const root=document.body.firstChild;
         const buttons=root.querySelectorAll('button');
-        root.querySelector('details').open=true;
+        const top=buttons[2];
+        const below=[...root.querySelectorAll('div')].find(el=>el.textContent==='Библиотека');
+        if(top.getBoundingClientRect().bottom>430 || below.getBoundingClientRect().top<top.getBoundingClientRect().bottom)throw Error('order');
+        if(root.innerText.includes('B1') || !root.innerText.includes('Прошлая сводка'))throw Error('inactive settings');
         return [root.clientWidth>=root.scrollWidth,root.scrollHeight>root.clientHeight,
             buttons[0].getBoundingClientRect().bottom<buttons[1].getBoundingClientRect().top];
     },JSON.parse(JSON.stringify(c.panel.content.type())));
     assert.deepEqual(result,[true,true,true]);
+    if(process.env.PANEL_DIR)await panel.screenshot({path:process.env.PANEL_DIR+'/settings.png'});
+    await panel.setViewportSize({width:240,height:500});
+    assert.ok(await panel.evaluate(()=>document.body.firstChild.scrollWidth<=document.body.firstChild.clientWidth));
 });
 test('same URL replacement, workshop, quick Back/Forward, cache events, no history edits',async t=>{
     const {p,c,m,connect,tick,visits}=await fixture(t);
@@ -150,12 +159,12 @@ test('manager, inactive window, privacy, duplicate targets, SDK loss and recover
     delete api.MillenniumChromeDevToolsProtocol;
     await tick();assert.match(c.summary(),/A0/);
     api.MillenniumChromeDevToolsProtocol=sdk;await sleep(300);
-    for(const path of ['login/','account/','?token=test','wishlist/','app/1/?signature=x']){
+    for(const path of ['login/','account/','?token=test','wishlist/id/example/edit/','app/1/?signature=x']){
         m.m_URL=shop+path;await tick();assert.match(c.summary(),/B3/);
     }
     m.m_URL=shop;view.IsOverlayWindow=()=>true;await tick();
-    assert.match(c.summary(),/B2/);view.IsOverlayWindow=()=>false;
-    m.m_lastLocation.pathname='/library/home';await tick();assert.match(c.summary(),/B1/);
+    assert.match(c.summary(),/Главное окно не подтверждено/);view.IsOverlayWindow=()=>false;
+    m.m_lastLocation.pathname='/library/home';await tick();assert.match(c.summary(),/Вкладка не активна/);
     assert.deepEqual(calls,[]);m.m_lastLocation.pathname='/browser/';
     const other=await browser.newPage();await other.route('**/*',r=>r.fulfill({body:'<body>second</body>',contentType:'text/html'}));
     await other.goto(shop);await tick();assert.match(c.summary(),/T1/);
@@ -183,6 +192,103 @@ test('active address replacement, successful load, counter stability and auto pa
     assert.deepEqual(results.at(-1).slice(1,6),[2,1,1,1,1]);
     await p.evaluate(()=>document.images[5].remove());await tick();
     assert.deepEqual(results.at(-1).slice(1,6),[1,1,1,1,1]);
-    await p.locator('aside button').click();
+    await p.getByRole('button',{name:'Закрыть статистику'}).click();
     assert.equal(await p.locator('aside').count(),0);
 });
+test('guides first open, Back and Forward with different scroll fragments and no reload',async t=>{
+    const {m,p,c,calls,connect,visits,tick}=await fixture(t);
+    const guides='https://steamcommunity.com/app/10/guides/';
+    m.DisplayURL=workshop+'#scrollTop=17';
+    await p.goto(workshop,{waitUntil:'domcontentloaded'});await connect();
+    assert.match(c.summary(),/Мастерская/);
+    m.DisplayURL=guides;
+    await p.goto(guides+'#scrollTop=0',{waitUntil:'domcontentloaded'});await connect();
+    assert.match(c.summary(),/Руководства/);
+    await p.goBack({waitUntil:'domcontentloaded'});m.DisplayURL=workshop;await connect();
+    assert.match(c.summary(),/Мастерская/);
+    await p.goForward({waitUntil:'domcontentloaded'});m.DisplayURL=guides+'#scrollTop=902';await connect();
+    assert.match(c.summary(),/Руководства/);
+    assert.equal(p.url(),guides+'#scrollTop=0');
+    await p.keyboard.press('Alt+Shift+KeyK');
+    const n=calls.length,loaded=visits();
+    await p.evaluate(()=>location.hash='scrollTop=23');
+    await tick();await p.goBack({waitUntil:'commit',timeout:3000});await tick();await p.goForward({waitUntil:'commit',timeout:3000});await tick();
+    assert.equal(visits(),loaded);assert.equal(p.url(),guides+'#scrollTop=23');
+    assert.equal(await p.locator('aside').count(),1);
+    assert.deepEqual(calls.slice(n),Array(3).fill('Runtime.callFunctionOn'));
+    await p.evaluate(()=>location.hash='scrollTop=7&token=x');await tick();
+    assert.equal(await p.locator('aside').count(),0);
+    assert.doesNotMatch(c.summary(),/Подключена/);
+});
+test('store live panel at 900p, keyboard help, scroll, changes without more calls',async t=>{
+    const {p,c,m,connect,tick,calls}=await fixture(t);
+    m.m_URL=shop+'?_cdn=akamai#scrollTop=15';
+    await p.goto(shop+'?_cdn=akamai#scrollTop=1',{waitUntil:'domcontentloaded'});
+    await p.setViewportSize({width:1600,height:900});
+    await connect();await p.keyboard.press('Control+Shift+KeyK');
+    const panel=p.locator('aside');
+    assert.match(await panel.innerText(),/запрошен Akamai/);
+    assert.ok(await panel.evaluate(el=>el.scrollHeight<=el.clientHeight && el.scrollWidth<=el.clientWidth));
+    if(process.env.PANEL_DIR)await panel.screenshot({path:process.env.PANEL_DIR+'/live.png',timeout:1500});
+    await p.keyboard.press('Tab');await p.keyboard.press('Enter');
+    assert.match(await panel.innerText(),/из кэша/);
+    assert.ok(await p.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle==='solid'));
+    await p.setViewportSize({width:360,height:420});
+    const pos=await panel.evaluate(el=>{window.saved=el.querySelector('b');el.scrollTop=116;return el.scrollTop});
+    const n=calls.length;
+    await p.evaluate(()=>{document.images[1].src='/fine'});
+    await p.waitForFunction(()=>document.images[1].naturalWidth);
+    await tick();
+    assert.equal(calls.length,n+1);
+    assert.deepEqual(await panel.evaluate(el=>[el.scrollTop,window.saved===el.querySelector('b'),window.saved.textContent]),[pos,true,'2']);
+    await p.keyboard.press('Escape');assert.equal(await panel.count(),0);
+    m.m_lastLocation.pathname='/settings/';await tick();
+    assert.match(c.summary(),/Прошлая сводка/);assert.doesNotMatch(c.summary(),/Подключена|B1|Последняя проблема/);
+});
+test('protected document and hidden desktop are dormant until route or visibility changes',async t=>{
+    const {p,c,m,view,calls,connect,tick}=await fixture(t);
+    await p.evaluate(()=>document.body.insertAdjacentHTML('afterbegin','<input type=password>'));
+    await tick();assert.match(c.summary(),/D1/);
+    const start=calls.length;
+    await sleep(350);await c.advance(30);assert.equal(calls.length,start);
+    await p.evaluate(()=>document.querySelector('input').remove());
+    m.m_lastLocation={pathname:'/browser/'};
+    await connect();
+    view.BrowserWindow.document.hidden=true;
+    await tick();const stopped=calls.length;await c.advance(30);assert.equal(calls.length,stopped);
+    view.BrowserWindow.document.hidden=false;await connect();
+});
+for(const [name,url] of [['Профиль','https://steamcommunity.com/id/example/'],['Список желаемого',shop+'wishlist/']]){
+    test(name+' only official cover images with no referrer or extra probes',async t=>{
+        const {p,c,m,connect,tick,results}=await fixture(t);
+        const cover='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/header.jpg';
+        const other=cover.replace('header','ss_not_a_cover');
+        const requests=[];
+        await p.route('https://shared.fastly.steamstatic.com/**',()=>{});
+        await p.route('https://shared.akamai.steamstatic.com/**',r=>{
+            requests.push([r.request().url(),r.request().headers().referer]);
+            return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'});
+        });
+        await p.goto(url+'#scrollTop=2',{waitUntil:'domcontentloaded'});
+        await p.evaluate(({cover,other})=>{
+            document.head.innerHTML="<style>img{width:80px;height:50px}</style>";
+            document.body.innerHTML='<a href="/app/123/">A</a><img src="'+cover+'">'+
+                '<img src="'+other+'"><img src="'+cover+'?sig=123"><img data-src="'+cover+'">'+
+                '<img src="https://avatars.steamstatic.com/test.jpg"><form><img src="'+cover+'"></form>'+
+                '<img src="'+cover+'" srcset="'+cover+' 1x"><div style="background:url('+cover+')"></div>'+
+                '<img class="avatar" src="'+cover+'"><img src="'+cover.replace('shared.fastly','shared.fastly.evil')+'">';
+        },{cover,other});
+        m.m_URL=url;
+        await connect();
+        await p.waitForFunction(()=>document.images[0]?.naturalWidth===8,null,{timeout:2500});
+        await tick();
+        assert.deepEqual(requests,[[cover.replace('fastly','akamai'),undefined]]);
+        assert.deepEqual(results.at(-1).slice(1),[1,0,0,1,1,0,0,0,0,0,0,0,0]);
+        assert.equal(await p.locator('a').getAttribute('href'),'/app/123/');
+        assert.equal(await p.locator('[src*="akamai"],[srcset*="akamai"],[data-src*="akamai"],[style*="akamai"]').count(),1);
+        await p.keyboard.press('Alt+Shift+KeyK');
+        const text=await p.locator('aside').innerText();
+        assert.ok(text.includes(name));assert.doesNotMatch(text,/Резерв|Ссылки|Фоны|Приоритет|example|620/);
+        assert.doesNotMatch(c.logs.join(' ')+c.summary(),/https:|example|steamcommunity|header.jpg/);
+    });
+}

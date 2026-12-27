@@ -51,13 +51,13 @@ function visible(el:HTMLElement,wrapper:boolean) {
 export function library(permitted:()=>boolean) {
     let root:HTMLElement | undefined, win:Desktop | undefined;
     let observer:MutationObserver | undefined, viewport:IntersectionObserver | undefined;
-    let badge:HTMLElement | undefined, timer:number | undefined, total=0, restored=0, nextScan=0;
+    let badge:ReturnType<typeof popup> | undefined, total=0, restored=0, nextScan=0;
     let lastSeen:number | undefined, lastState="нет подтверждения";
     function status() {
         return {lastSeen,lastState,total,restored};
     }
     const edits=new WeakMap<Element,{before:string;after:string}>();
-    function clear() { win?.clearTimeout(timer); badge?.remove(); badge=undefined; }
+    function clear() { badge?.el.remove(); badge=undefined; }
     function stop() {
         if (!win) return;
         observer?.disconnect();
@@ -82,9 +82,9 @@ export function library(permitted:()=>boolean) {
         if (!shortcut(e) || !valid()) return;
         clear();
         badge=popup(win!.document,"Библиотека · распознана",[covers(total,restored)],
-            "Плагин активен · снимок при открытии. Подстановка адреса не гарантирует загрузку.",clear);
-        root!.append(badge);
-        timer=win!.setTimeout(clear,60000);
+            "Плагин активен. Подстановка адреса не гарантирует загрузку.",clear);
+        root!.append(badge.el);
+        badge.focus();
     }
     function error(e:Event) {
         if (!valid() || !(e.target instanceof win!.HTMLImageElement)) return;
@@ -98,7 +98,7 @@ export function library(permitted:()=>boolean) {
     function tick() {
         try {
             if (!permitted()) { stop(); return; }
-            if (win && valid()) { lastSeen=Date.now(); return; }
+            if (win && valid()) { lastSeen=Date.now(); badge?.update([covers(total,restored)]); return; }
             const target=focused();
             if (!target) return;
             const {w,wrapper}=target;

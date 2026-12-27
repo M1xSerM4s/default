@@ -1,3 +1,4 @@
+import {pageKey} from "./address.ts";
 const store = "https://store.steampowered.com";
 const keys = new Set(("snr l cc term tags sort_by page p start count category1 category2 category3 " +
     "supportedlang os specials filter displayterm developer publisher franchise maxprice price " +
@@ -34,7 +35,7 @@ export function prepare(raw: string): string | null {
         if (!local.startsWith("/") || local.startsWith("//")) return null;
         const hash = raw.indexOf("#");
         const fragment = hash < 0 ? "" : raw.slice(hash);
-        const anchor = decodeURIComponent(fragment.slice(1));
+        const anchor = pageKey(fragment)==="" ? "" : decodeURIComponent(fragment.slice(1));
         if (unsafe.test(anchor) || !/^[\p{L}\p{N}_+.~ -]{0,120}$/u.test(anchor)) return null;
         const noHash = raw.slice(0, hash < 0 ? raw.length : hash);
         const query = noHash.indexOf("?");

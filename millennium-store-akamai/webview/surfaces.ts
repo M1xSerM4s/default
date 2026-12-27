@@ -1,6 +1,7 @@
-import { prepare } from "./rules";
+import { prepare } from "./rules.ts";
+import {pageKey} from "./address.ts";
 
-export type Surface = "store" | "catalog" | "workshop" | "community" | "market" | "profile" | "news";
+export type Surface = "store" | "catalog" | "workshop" | "community" | "market" | "profile" | "news" | "wishlist" | "guides";
 const queryKeys = new Set(("id appid p page l cc snr sort sort_by order actualsort browsesort section " +
     "browsefilter bShowIncompatibleTags searchtext searchText requiredtags[] excludedtags[] " +
     "numperpage days period textsearch query start count filter tab view _cdn language " +
@@ -10,24 +11,47 @@ const queryKeys = new Set(("id appid p page l cc snr sort sort_by order actualso
 // This classifier never returns the route or identifiers to the client.
 export function surface(url:URL):Surface | null {
     if (url.protocol !== "https:" || url.port || url.username || url.password || url.href.length>4096) return null;
+    if (pageKey(url.href)!==url.href) url=new URL(pageKey(url.href));
     const path = url.pathname;
+    if (/^#scrollTop/i.test(url.hash) || /(?:secret|signature|password|token|session|auth|bearer|[a-z0-9]{32})/i.test(url.hash)) return null;
     if (url.hostname === "store.steampowered.com" && prepare(url.href)) return "store";
     if (!["store.steampowered.com","steamcommunity.com"].includes(url.hostname) ||
         !/^#?[\w.-]{0,64}$/.test(url.hash) || /(?:token|secret|session|oauth|login|overlay|trade|checkout|account|auth|inventory|chat|payment)/i.test(url.hash)) return null;
     for (const [key,value] of url.searchParams) {
+        if (url.hostname==="steamcommunity.com" && /^\d{1,7}$/.test(value) && (
+            key==="fp" && /^\/(?:app\/\d+\/|workshop\/)?discussions\//.test(path) ||
+            /^(?:artpage|screenshotspage|allguidepage|discussionspage|workshopitemspage)$/.test(key) && /^\/app\/\d+\//.test(path)
+        )) continue;
+        if (key==="filterLanguage" && /^\/app\/\d+\//.test(path) && /^[a-z]{2,16}$/.test(value)) continue;
         if (!queryKeys.has(key) || !/^[\p{L}\p{M}\p{N} ._+,()-]{0,128}$/u.test(value) ||
-            /(?:token|session|private|friends|subscriptions|subscribed|password|tradeoffer|overlay|[a-z0-9]{32})/i.test(value)) return null;
+            /(?:secret|signature|bearer|auth|token|session|private|friends|subscriptions|subscribed|password|tradeoffer|overlay|[a-z0-9]{32})/i.test(value)) return null;
     }
-    if (url.hostname === "store.steampowered.com") {
+    const store=url.hostname==="store.steampowered.com";
+    const restricted=store
+        ? /^\/wishlist(?:\/(?:id\/[a-zA-Z0-9_-]{2,32}|profiles\/\d{17}))?\/?$/.test(path)
+        : /^\/(?:id\/[a-zA-Z0-9_-]{2,32}|profiles\/\d{17})(?:\/(?:screenshots|images|recommended(?:\/\d+)?|guides))?\/?$/.test(path);
+    if(restricted) {
+        if (/\/(?:login|edit|settings|account|payment|trade|inventory|chat|checkout|overlay|oauth|my)(?:\/|$)/i.test(path) ||
+            /(?:token|secret|session|signature|password|[a-z0-9]{32})/i.test(path) || url.hash) return null;
+        for (const [key,v] of url.searchParams) {
+            if (key==="l" && /^[a-z]{2,16}$/.test(v) || key==="p" && /^\d{1,6}$/.test(v) ||
+                key==="snr" && /^[0-9_]{1,60}$/.test(v) || key==="_cdn" && v==="akamai") continue;
+            return null;
+        }
+        return store?"wishlist":"profile";
+    }
+    if (store) {
         if (/^\/news(?:\/(?:app|group)\/\d+(?:\/view\/\d+)?)?\/?$/.test(path)) return "news";
         if (/^\/(?:publisher\/[\w-]+|developer\/[\w-]+|franchise\/[\w-]+|curator\/\d+[\w-]*|explore|charts|greatondeck|points\/shop|free|demos|about)\/?$/.test(path)) return "catalog";
         return null;
     }
     if (/^\/market(?:\/search|\/listings\/\d+\/(?:[a-zA-Z0-9_.()!-]|%[a-f\d]{2}){1,240})?\/?$/i.test(path)) return "market";
     if (/^\/(?:workshop(?:\/browse)?|sharedfiles\/filedetails|workshop\/filedetails|app\/\d+\/workshop)\/?$/.test(path)) return "workshop";
-    // Profile and wishlist visibility cannot be established without user data.
+    if (/^\/app\/\d+\/guides\/?$/.test(path)) return "guides";
+    if (/^\/app\/\d+\/(?:allnews|news|announcements)\/?$/.test(path)) return "news";
+    if (/^\/workshop\/discussions(?:\/\d+(?:\/\d+)?)?\/?$/.test(path)) return "community";
     if (/^\/games\/[\w-]+\/announcements(?:\/detail\/\d+)?\/?$/.test(path)) return "news";
-    if (path === "/" || /^\/(?:app\/\d+(?:\/(?:reviews|negativereviews|positivereviews|screenshots|images|guides|allnews|announcements|discussions(?:\/\d+(?:\/\d+)?)?))?|discussions(?:\/forum\/\d+(?:\/\d+)?)?|games\/[\w-]+)\/?$/.test(path)) return "community";
+    if (path === "/" || /^\/(?:app\/\d+(?:\/(?:reviews|negativereviews|positivereviews|screenshots|images|discussions(?:\/\d+(?:\/\d+)?)?))?|discussions(?:\/forum\/\d+(?:\/\d+)?)?|games\/[\w-]+)\/?$/.test(path)) return "community";
     return null;
 }
 
