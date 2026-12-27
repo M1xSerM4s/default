@@ -43,7 +43,10 @@ export async function client() {
     state.panel=ctx.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS[id];
     state.settings=()=>state.panel.content.type().props.children;
     state.status=()=>state.settings()[0].props.children;
-    state.manual=value=>state.settings()[1].props.onChange(value);
+    state.manual=value=>state.settings()[2].props.onChange(value);
+    state.summary=()=>state.settings()[1].props.children;
+    state.toggle=v=>state.settings()[3].props.onChange(v);
+    state.report=(...args)=>ctx.PLUGIN_LIST[id].pageReport(...args);
     state.allowed=()=>ctx.PLUGIN_LIST[id].mayPrepare();
     return state;
 }

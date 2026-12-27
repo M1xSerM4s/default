@@ -1,3 +1,4 @@
+import { shortcut } from "../shortcut";
 import { surface, Surface } from "./surfaces";
 import { priorities } from "./priority";
 import { rescue } from "./rescue";
@@ -32,12 +33,15 @@ function permission(reply: unknown): boolean | undefined {
         value.type === "boolean" && typeof value.value === "boolean" ? value.value : undefined;
 }
 
-export default function main() {
+export default async function main() {
     // The injected module may run in a provisional document. Never attach
     // listeners, query the DOM or contact the client while its URL is unknown.
     if (window !== window.top || window.opener) return;
-    const provisional = () => location.href === "about:blank" || location.protocol === "data:" &&
-        location.href.startsWith("data:text/");
+    // Retry transient client identification only on a public URL. No page
+    // listeners, RPC or DOM access until every desktop guard actually passes.
+    const provisional = () => location.href === "about:blank" ||
+        (location.protocol === "data:" && location.href.startsWith("data:text/")) ||
+        (!/overlay|gamepad/i.test(navigator.userAgent+" "+window.name) && !!surface(new URL(location.href)));
     let area = current();
     if (!area && !provisional()) return;
     scope[mark]?.();
@@ -46,6 +50,7 @@ export default function main() {
     const declined = new WeakSet<HTMLAnchorElement>();
     const counts = {links:0,images:0,sets:0,lazy:0,backgrounds:0,restored:0,priority:0,rescued:0};
     let badge: HTMLElement | undefined, badgeTimer:number;
+    let blocked = false;
     let announced = false, first = false, lost = false, retries = 0;
     let observer: MutationObserver | undefined;
     let expiry:number, timer:number, watchdog:number;
@@ -56,6 +61,22 @@ export default function main() {
         performance.now()-last < 850 && Date.now() >= wall && Date.now()-wall < 850;
     const eligible = () => area !== null && area === current() && ready();
     const allowed = () => valid() && eligible() && !sensitive();
+    const sections:Record<Surface,number> = {store:0,catalog:1,workshop:2,community:3,market:4,profile:5,news:6};
+    let nextReport=0, shown=false;
+    async function report() {
+        if (!area || performance.now()<nextReport || !allowed()) return;
+        nextReport=performance.now()+2000;
+        const generation=serial;
+        const cap=(n:number)=>Math.min(65535,n);
+        try {
+            const show = await frontend.pageReport(sections[area],cap(counts.links),cap(counts.images),
+                cap(counts.sets),cap(counts.lazy),cap(counts.backgrounds),cap(counts.priority),
+                cap(counts.rescued),cap(counts.restored));
+            if (generation!==serial || !allowed() || permission(show)!==true || shown) return;
+            shown=true;
+            showBadge();
+        } catch { /* A diagnostic reply never grants or extends a lease. */ }
+    }
     const priority = priorities(allowed,()=>count("priority"));
     const recovery = rescue(allowed,()=>count("rescued"));
     const media = createMedia(allowed,count,()=>area==="market");
@@ -78,12 +99,12 @@ export default function main() {
         badge = undefined;
     }
     function diagnose(e:KeyboardEvent) {
-        if (!e.isTrusted || e.repeat || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey ||
-            e.code !== "KeyK" || !allowed() ||
-            (e.target instanceof Element && e.target.closest("input,textarea,select,[contenteditable],form"))) return;
+        if (shortcut(e) && allowed()) showBadge();
+    }
+    function showBadge() {
         clearBadge();
         badge = document.createElement("div");
-        badge.textContent = "Store Akamai 0.2.0 · "+summary();
+        badge.textContent = "Store Akamai 0.2.1 · "+summary();
         badge.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;pointer-events:none;color:white;background:#14263b;padding:12px;font:14px sans-serif";
         document.body.append(badge);
         badgeTimer = window.setTimeout(clearBadge,5000);
@@ -153,7 +174,7 @@ export default function main() {
         const selector = (area==="store" ? "a[href]," : "")+graphics;
         observer = new MutationObserver(records=>{
             if (!allowed()) {
-                if (valid() && eligible() && sensitive()) { clearTimeout(timer); interrupt(); }
+                if (valid() && eligible() && sensitive()) { blocked=true; clearTimeout(timer); interrupt(); }
                 else reset();
                 return;
             }
@@ -203,10 +224,16 @@ export default function main() {
         hiddenCheck = false;
         tick();
     }
+    function focus() {
+        // CEF may return focus without a visibilitychange. Retry the full
+        // permission and document checks, never reuse an earlier lease.
+        if ((hiddenCheck || blocked) && !document.hidden && !pending && eligible()) resume();
+    }
     function attach(on:boolean) {
         if (attached === on) return;
         attached = on;
         const method = on ? "addEventListener" : "removeEventListener";
+        window[method]("focus",focus);
         window[method]("pagehide",hide);
         window[method]("pageshow",resume);
         document[method]("visibilitychange",resume);
@@ -251,15 +278,16 @@ export default function main() {
             retries = 0;
             if (lost) { log("Связь восстановлена"); lost = false; }
             // No DOM queries during a denied lease, including on first boot.
+            blocked=false;
             if (!grant) { reset(); schedule(5000); return; }
-            if (sensitive()) { interrupt(); return; }
+            if (sensitive()) { blocked=true; interrupt(); return; }
             schedule(300);
             last = sent;
             wall = time;
             clearTimeout(expiry);
             expiry = window.setTimeout(reset, Math.max(0,850-Math.max(performance.now()-sent,Date.now()-time)));
             start();
-            if (allowed()) { media.sweep(); recovery.sweep(); }
+            if (allowed()) { media.sweep(); recovery.sweep(); void report(); }
         } catch { if (request === serial) failure(); }
     }
     function schedule(delay:number) {
@@ -274,10 +302,11 @@ export default function main() {
             interrupt();
             attach(false);
             area = route;
+            shown=false;
         }
         if (!route) {
             if (!announced && (!provisional() || performance.now()-boot > 15000)) { close(); return; }
-            if (!document.hidden) schedule(announced ? 1800 : 300);
+            if (!announced || !document.hidden) schedule(announced ? 1800 : 300);
             return;
         }
         if (!ready()) { interrupt(); schedule(300); return; }

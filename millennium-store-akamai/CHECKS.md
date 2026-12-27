@@ -1,4 +1,13 @@
-# Проверки Store Akamai 0.2.0
+# Проверки Store Akamai 0.2.1
+
+## Запуск с SDK 3.10.0
+
+- Проверены [регистрация изолированного окружения и compile_star_shim](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/src/engine/plugin_webkit_world_mgr.cc), [startBrowser](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/src/typescript/sdk/src/index.ts), [ожидание документа](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/src/typescript/sdk/src/browser-init.ts) и [обёртка Starlight](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/starlight/src/bundler/shim.js). Загрузчик проверяет домен, ожидает SDK и загружает модуль. Вызов await PluginModule.default() допускает синхронный экспорт. В 0.2.1 восстановлен явный async. По одному сообщению о запуске SDK нельзя судить о выполнении отдельного плагина.
+- Сверены [API FFI](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/src/typescript/sdk/src/millennium-api.ts), [правила доступа](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/src/engine/ffi_access.cc) и [ответ клиента](https://github.com/SteamClientHomebrew/Millennium/blob/v3.10.0/src/engine/core_ipc.cc). У собранного модуля console.info остаётся вызовом консоли. Наличие строки в файле Steam не используется как признак успеха.
+- 124 проверки, включая 48 в Chromium. Дополнительно tests/sdk.mjs использует сценарий из compile_star_shim, настоящие исходники браузерной части SDK, собранные модули STAR и отдельный изолированный мир Chromium. Проверены магазин, Мастерская, Ctrl+Shift+K, русская клавиша Л, автопоказ, ручная пауза и отсутствие обращений плагина в чате. Нативный транспорт Millennium, SteamClient и документы сайта имитировались. Это не проверка установки в реальном клиенте.
+- Восстановление по фокусу требует нового разрешения и проверки документа. Скрытая форма с паролем в тесте блокирует обработку до удаления. Проверки Valve Steam Client, активного документа верхнего уровня, оверлея, адреса, возраста и оплаты сохранены. Если сам Millennium не запустил модуль или FFI недоступен, настройки не смогут назвать конкретную причину отсутствия запросов. Первопричина сообщения пользователя о Windows пока не установлена.
+
+## Ранее проверено для 0.2.0
 
 ## Источники и границы доступа
 

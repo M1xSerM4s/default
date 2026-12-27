@@ -37,6 +37,7 @@ async function fixture(t,options={}) {
     await page.addInitScript(({id,code})=>{
         window.calls=0;window.mode='allow';
         window.MILLENNIUM_API={ffi:(plugin,method)=>(...args)=>{
+            if (plugin===id && method==='frontend:pageReport')return Promise.resolve(false);
             if (plugin!==id || method!=='frontend:mayPrepare' || args.length) throw Error('Unexpected RPC');
             window.calls++;
             if(window.mode==='error')return Promise.reject(new Error());
@@ -197,7 +198,7 @@ test('trusted click repairs a reverted sale card, one native navigation',async t
 });
 test('paused capture removed and diagnostics only from a trusted shortcut',async t=>{
     const {page:p}=await fixture(t);await waitHref(p,prepared);
-    const badge=p.getByText('Store Akamai 0.2.0',{exact:false});
+    const badge=p.getByText('Store Akamai 0.2.1',{exact:false});
     await p.keyboard.press('Alt+Shift+KeyK');
     assert.match(await badge.innerText({timeout:1500}),/Ссылки 1 · IMG 0/);
     await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
@@ -297,4 +298,39 @@ test('pause undoes prepared lazy attributes and cancels CSS work without replaci
     assert.doesNotMatch(await p.locator('#cards div').getAttribute('style'),/akamai/);
     await p.evaluate(()=>window.mode='allow');await waitHref(p,prepared);
     assert.equal(await p.locator('#cards img').getAttribute('data-delayed-image'),alt(art));
+});
+test('trusted Ctrl and Alt shortcuts leave default behavior alone and avoid fields',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(()=>{
+        window.prevented=[];
+        window.addEventListener('keydown',e=>{if(e.code==='KeyK')window.prevented.push(e.defaultPrevented)});
+        document.body.insertAdjacentHTML('beforeend','<input>');
+    });
+    const badge=p.getByText('Store Akamai 0.2.1',{exact:false});
+    await p.locator('input').focus();await p.keyboard.press('Control+Shift+KeyK');
+    assert.equal(await badge.count(),0);
+    await p.locator('input').blur();
+    await p.keyboard.press('Control+Shift+KeyK');
+    assert.equal(await badge.count(),1);
+    await p.keyboard.press('Alt+Shift+KeyK');
+    assert.equal(await badge.count(),1);
+    assert.deepEqual(await p.evaluate(()=>window.prevented),[false,false,false]);
+    await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
+    await p.keyboard.press('Control+Shift+KeyK');assert.equal(await badge.count(),0);
+});
+test('dormant webview recovers on focus only after new checks, hidden security forms still block',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForTimeout(2100);assert.equal(await link(p),plain);
+    await p.evaluate(()=>{delete document.hidden;window.dispatchEvent(new Event('focus'))});
+    await waitHref(p,prepared);
+    await p.evaluate(()=>document.body.insertAdjacentHTML('beforeend','<input hidden type=password>'));
+    await waitHref(p,plain);
+    await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await p.waitForTimeout(450);assert.equal(await link(p),plain);
+    await p.evaluate(()=>{document.querySelector('input').remove();window.dispatchEvent(new Event('focus'))});
+    await waitHref(p,prepared);
 });

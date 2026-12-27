@@ -39,7 +39,7 @@ async function page(t,path,body='',mode='ok') {
         for(const proto of [Document.prototype,Element.prototype])for(const key of ['querySelectorAll','querySelector']){
             const old=proto[key];proto[key]=function(...args){window.reads++;return old.apply(this,args)};
         }
-        window.MILLENNIUM_API={ffi:()=>async()=>{window.calls++;return typeof window.access==='function'?window.access():window.access}};
+        window.MILLENNIUM_API={ffi:(_,route)=>async()=>{if(route==="frontend:pageReport")return false; window.calls++;return typeof window.access==='function'?window.access():window.access}};
         (0,eval)(code);
     },{code});
     await p.goto(path.startsWith('https:')?path:origin+path,{waitUntil:'domcontentloaded'});

@@ -1,3 +1,4 @@
+import { shortcut } from "../shortcut";
 import { picture } from "../webview/rules";
 
 // SharedJSContext and the desktop popup are different realms. Never inspect
@@ -40,11 +41,10 @@ export function library(permitted:()=>boolean) {
         return false;
     }
     function diagnose(e:KeyboardEvent) {
-        if (!e.isTrusted || e.repeat || !e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey ||
-            e.code!=="KeyK" || !valid() || (e.target as Element)?.closest?.("form,input,textarea,[contenteditable]")) return;
+        if (!shortcut(e) || !valid()) return;
         clear();
         badge=win!.document.createElement("div");
-        badge.textContent="Store Akamai 0.2.0 · Библиотека · IMG "+total;
+        badge.textContent="Store Akamai 0.2.1 · Библиотека · IMG "+total;
         badge.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483647;pointer-events:none;color:white;background:#14263b;padding:12px;font:14px sans-serif";
         root!.append(badge);
         timer=win!.setTimeout(clear,5000);

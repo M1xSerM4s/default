@@ -1,6 +1,6 @@
 {
   "name": "millennium-store-akamai",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "scripts": {
     "build": "node -e \"require('fs').mkdirSync('build',{recursive:true})\" && starlight pack --release",
