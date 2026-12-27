@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
-    <OutputType>Exe</OutputType>
-  </PropertyGroup>
-  <ItemGroup><Compile Include="../Logic.cs"/><Compile Include="../Documents.cs"/><Compile Include="../Schedule.cs"/><Compile Include="../Store.cs"/></ItemGroup>
-</Project>
