@@ -63,7 +63,7 @@ internal interface ISystem
 {
     string BlockReason();
     IntPtr MainWindow();
-    string Document(IntPtr window);
+    Page Document(IntPtr window);
     void Open(IntPtr window, string target);
     long Now { get; }
 }
@@ -124,8 +124,9 @@ internal sealed class MonitorLoop
             if (stop != null) { awaySince = null; return stop; }
             IntPtr window = system.MainWindow();
             if (window == IntPtr.Zero) { awaySince = null; return "Ожидание главного окна Steam"; }
-            string url = system.Document(window);
-            if (url == null) { awaySince = null; return "Документ Steam не определён"; }
+            Page page = system.Document(window);
+            string url = page.Url;
+            if (url == null) { awaySince = null; return page.Status; }
             uint id;
             string target = Store.Rewrite(url, out id);
             if (SameVisit(url, id)) return id == handled ? "Страница уже проверена" : "Смена страницы";
@@ -133,7 +134,10 @@ internal sealed class MonitorLoop
             if (target == url) { handled = id; return "Akamai уже указан"; }
             stop = Check(version);
             if (stop != null) { awaySince = null; return stop; }
-            if (system.MainWindow() != window || system.Document(window) != url)
+            if (system.MainWindow() != window) return "Смена окна";
+            Page confirmed = system.Document(window);
+            if (confirmed.Url == null) return confirmed.Status;
+            if (confirmed.Url != url)
                 return "Окно или страница изменились";
             stop = Check(version);
             if (stop != null) { awaySince = null; return stop; }

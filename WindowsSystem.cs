@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Automation;
+using Interop.UIAutomationClient;
 using Microsoft.Win32;
 using Entry = ProcessTracker.Entry;
 
@@ -189,27 +189,43 @@ internal sealed class WindowsSystem : ISystem
         return GetForegroundWindow() == h ? h : IntPtr.Zero;
     }
 
-    public string Document(IntPtr window)
+    // Created on the monitoring thread (MTA). Use the Windows UIA COM API
+    // because the .NET Framework wrapper lacks LegacyIAccessible.Value.
+    IUIAutomation automation;
+    sealed class Node : INode
     {
-        var root = AutomationElement.FromHandle(window);
-        var docs = root.FindAll(TreeScope.Descendants,
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
-        AutomationElement main = null;
-        foreach (AutomationElement doc in docs)
+        readonly IUIAutomationElement element;
+        readonly IUIAutomationTreeWalker walker;
+        public Node(IUIAutomationElement e, IUIAutomationTreeWalker w)
         {
-            if (doc.Current.IsOffscreen || doc.Current.BoundingRectangle.IsEmpty) continue;
-            var parent = TreeWalker.RawViewWalker.GetParent(doc);
-            while (parent != null && !Automation.Compare(parent,root) &&
-                   parent.Current.ControlType != ControlType.Document)
-                parent = TreeWalker.RawViewWalker.GetParent(parent);
-            if (parent == null) return null;
-            if (!Automation.Compare(parent,root)) continue;
-            if (main != null) return null;
-            main = doc;
+            element = e;
+            walker = w;
         }
-        object pattern;
-        if (main == null || !main.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) return null;
-        return ((ValuePattern)pattern).Current.Value;
+        public bool IsDocument => element.CurrentControlType == 50030; // UIA_DocumentControlTypeId
+        public bool Visible
+        {
+            get
+            {
+                if (element.CurrentIsOffscreen != 0) return false;
+                var rect = element.CurrentBoundingRectangle;
+                return rect.right > rect.left && rect.bottom > rect.top;
+            }
+        }
+        // Ignore default values. Unsupported properties return a non-string sentinel.
+        public string Value => element.GetCurrentPropertyValueEx(30045, 1) as string;
+        public string LegacyValue => element.GetCurrentPropertyValueEx(30093, 1) as string;
+        public IEnumerable<INode> Children()
+        {
+            for (var child = walker.GetFirstChildElement(element); child != null;
+                 child = walker.GetNextSiblingElement(child))
+                yield return new Node(child, walker);
+        }
+    }
+
+    public Page Document(IntPtr window)
+    {
+        if (automation == null) automation = new CUIAutomation();
+        return Page.Select(new Node(automation.ElementFromHandle(window), automation.RawViewWalker));
     }
 
     public void Open(IntPtr window, string target)

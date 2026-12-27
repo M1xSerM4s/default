@@ -23,7 +23,25 @@ sealed class Tests : ISystem
         return Games.Active(current) || running.Any(Games.Active) || process ? "game" : null;
     }
     public IntPtr MainWindow() => ++windows == loseAt ? IntPtr.Zero : new IntPtr(2);
-    public string Document(IntPtr h) => ++reads == changeAt ? Game+"?new" : page;
+    sealed class Node : INode
+    {
+        public bool IsDocument { get; set; }
+        public bool Visible { get; set; } = true;
+        public string Value { get; set; }
+        public string Fallback;
+        public string LegacyValue => string.IsNullOrWhiteSpace(Value) ? Fallback : throw new Exception("Unexpected fallback");
+        public INode[] Items;
+        public IEnumerable<INode> Children() => IsDocument ? throw new Exception("Entered frame") : Items;
+    }
+    static Node Group(params INode[] items) => new Node { Items = items };
+    static Node Doc(string url) => new Node { IsDocument=true, Value=url };
+    Node tree, second;
+    public Page Document(IntPtr h)
+    {
+        reads++;
+        if (reads == 2 && second != null) return Page.Select(second);
+        return tree == null ? new Page(reads == changeAt ? Game+"?new" : page) : Page.Select(tree);
+    }
     public void Open(IntPtr h, string target) { opens++; opened = target; }
     void At(long t) { Now = t; monitor.Tick(); }
     static int passed;
@@ -108,6 +126,37 @@ sealed class Tests : ISystem
         Verify(Scan(15) && Scan(),"external fullscreen then minimized");
         list[15]=new ProcessTracker.Entry{pid=15,name="other.exe"};
         Verify(!Scan(),"PID reused by another program");
+        const string portal = "https://store.steampowered.com/app/620/Portal_2/";
+        var shell = Doc("https://steamloopback.host");
+        var store = Doc(portal);
+        foreach(var pair in new[]{Group(store,shell),Group(shell,store)})
+        {
+            f = new Tests{tree=Group(pair)};
+            f.At(0); f.At(4000); f.At(4800);
+            Verify(f.opened=="steam://openurl/"+portal+"?_cdn=akamai" && f.opens==1,
+                   "Portal 2 plus Steam shell in either order");
+        }
+        Verify(Page.Select(Group()).Status==Page.Absent,"no document");
+        Verify(Page.Select(Group(shell)).Status==Page.Other,"shell alone");
+        Verify(Page.Select(Group(shell,Doc(null))).Status==Page.NoValue,"missing Value");
+        Verify(Page.Select(Group(store,Doc(null))).Url==null,"unreadable sibling");
+        Verify(Page.Select(Group(store,Doc(Game))).Status==Page.Multiple,"two stores");
+        Verify(Page.Select(Group(store,store)).Status==Page.Multiple,"duplicate visible stores");
+        Verify(Page.Select(Group(Doc("https://store.steampowered.com.evil/app/1/"),shell)).Status==Page.Other,"exact store host");
+        Verify(Page.Select(Group(Doc("https://steamcommunity.com/id/example"))).Url!=null,"community reset");
+        var hidden = Doc(Game); hidden.Visible=false;
+        Verify(Page.Select(Group(hidden,store)).Url==portal,"hidden store ignored");
+        shell.Items = new INode[]{ store };
+        Verify(Page.Select(Group(shell)).Status==Page.Other,"never descend into frames");
+        var legacy = Doc(null); legacy.Fallback=portal;
+        Verify(Page.Select(Group(shell,legacy)).Url==portal,"LegacyIAccessible fallback");
+        var conflict = Group(store,Doc(Game));
+        f = new Tests{tree=Group(store,shell),second=conflict};
+        f.At(0); f.Now=4000;
+        Verify(f.monitor.Tick()==Page.Multiple && f.opens==0,"ambiguity on recheck");
+        f = new Tests{tree=Group(shell,Doc(""))};
+        f.At(0); f.Now=4000;
+        Verify(f.monitor.Tick()==Page.NoValue && f.opens==0,"status without URL");
         Console.WriteLine(passed+" passed");
     }
 }

@@ -38,12 +38,20 @@ internal static class Tray
         else MessageBox.Show(message, "Steam Store Akamai");
     }
 
+    static void RequestExit()
+    {
+        EventWaitHandle signal;
+        if (EventWaitHandle.TryOpenExisting(Name+"Exit", out signal))
+            using (signal) signal.Set();
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
         if (args.Length != 0)
         {
             if (args.Length == 1 && args[0] == "--status") Report();
+            else if (args.Length == 1 && args[0] == "--exit") RequestExit();
             return;
         }
         bool first;
@@ -54,6 +62,7 @@ internal static class Tray
             MonitorLoop loop;
             try { loop = new MonitorLoop(new WindowsSystem()); }
             catch (Exception) { MessageBox.Show("Проверьте games.txt и повторите запуск.", "Steam Store Akamai"); return; }
+            using (var exit = new EventWaitHandle(false, EventResetMode.AutoReset, Name+"Exit"))
             using (var file = MemoryMappedFile.CreateNew(Name+"Status",512))
             using (var view = file.CreateViewAccessor())
             using (var menu = new ContextMenuStrip())
@@ -64,7 +73,8 @@ internal static class Tray
                 menu.Items.Add(label);
                 var pause = new ToolStripMenuItem("Ручная пауза") { CheckOnClick = true };
                 menu.Items.Add(pause);
-                menu.Items.Add("Выход", null, (s,e) => { closing = true; loop.Pause(true); Application.ExitThread(); });
+                Action shutdown = () => { closing = true; loop.Pause(true); Application.ExitThread(); };
+                menu.Items.Add("Выход", null, (s,e) => shutdown());
                 icon.ContextMenuStrip = menu;
                 string last = null;
                 Action refresh = () => {
@@ -82,7 +92,7 @@ internal static class Tray
                 refresh();
                 icon.Visible = true;
                 timer.Interval = 150;
-                timer.Tick += (s,e) => refresh();
+                timer.Tick += (s,e) => { if (exit.WaitOne(0)) shutdown(); else refresh(); };
                 timer.Start();
                 var worker = new Thread(() => {
                     while (!closing) { state = loop.Tick(); Thread.Sleep(450); }
