@@ -5,6 +5,8 @@ import { Gate, UNKNOWN } from "./gate";
 
 import { asked, diagnostics, forget, record } from "./diagnostics";
 
+let libraryStatus: (()=>string) | undefined;
+const overview=()=>diagnostics()+"\n"+(libraryStatus?.() ?? "Библиотека · нет подтверждения");
 let showStats=false;
 let gate: Gate | undefined;
 let dispose: (() => void) | undefined;
@@ -27,13 +29,13 @@ export function pageReport(area:number,links:number,images:number,sets:number,la
 function Settings() {
     const [state, refresh] = useState(gate?.status() ?? UNKNOWN);
     const [paused, setPaused] = useState(gate?.manual ?? false);
-    const [summary,update] = useState(diagnostics());
+    const [summary,update] = useState(overview());
     const [visible,setVisible] = useState(showStats);
     const toggle = (value:boolean) => { showStats=value===true; setVisible(showStats); };
     useEffect(() => {
         const timer = window.setInterval(() => {
             refresh(gate?.status() ?? UNKNOWN);
-            update(diagnostics());
+            update(overview());
         }, 500);
         return () => window.clearInterval(timer);
     }, []);
@@ -60,6 +62,7 @@ export default definePlugin(() => {
     if (gate && dispose) return { title: "Store Akamai", icon: <span>A</span>, content: <Settings/>, onDismount: dispose };
     const monitor = gate = new Gate();
     const desktop = library(()=>monitor.allowed());
+    libraryStatus=desktop.status;
     monitor.onPause = () => { try { desktop.stop(); } catch { /* destroyed popup */ } };
     const timer = window.setInterval(() => { void monitor.sample().then(desktop.tick); }, 500);
     void monitor.sample();
@@ -71,7 +74,7 @@ export default definePlugin(() => {
     const stop = () => {
         clearInterval(timer);
         monitor.stop();
-        if (gate === monitor) { gate = undefined; showStats=false; forget(); }
+        if (gate === monitor) { gate = undefined; libraryStatus=undefined; showStats=false; forget(); }
         window.removeEventListener("pagehide", invalidate);
         window.removeEventListener("pageshow", invalidate);
     };

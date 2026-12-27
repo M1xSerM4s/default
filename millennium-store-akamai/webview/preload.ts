@@ -1,5 +1,6 @@
 import { shortcut } from "../shortcut";
-import { surface, Surface } from "./surfaces";
+import { Surface } from "./surfaces";
+import { canWait, current, moduleMarker, ready, route, trace } from "./startup";
 import { priorities } from "./priority";
 import { rescue } from "./rescue";
 import { prepare } from "./rules";
@@ -10,14 +11,8 @@ const scope = window as Window & { [mark]?: () => void };
 const graphics = "img,picture > source,[style*='background' i],[style*='--bg-image']";
 type Edit = { before: string; after: string };
 
-function current(): Surface | null {
-    if (window !== window.top || window.opener || !/Valve Steam Client\b/i.test(navigator.userAgent) ||
-        /overlay|gamepad/i.test(navigator.userAgent) || /overlay|gamepad/i.test(window.name)) return null;
-    return surface(new URL(location.href));
-}
-function ready() {
-    return !!document.body && document.readyState !== "loading";
-}
+moduleMarker();
+
 function sensitive() {
     return !!document.querySelector("#agecheck_form, #age_gate, form[action*='/agecheck/'], form[action*='/checkout/'], input[type='password'], #agecheck_wrap, #app_agegate");
 }
@@ -34,16 +29,12 @@ function permission(reply: unknown): boolean | undefined {
 }
 
 export default async function main() {
-    // The injected module may run in a provisional document. Never attach
-    // listeners, query the DOM or contact the client while its URL is unknown.
-    if (window !== window.top || window.opener) return;
-    // Retry transient client identification only on a public URL. No page
-    // listeners, RPC or DOM access until every desktop guard actually passes.
-    const provisional = () => location.href === "about:blank" ||
-        (location.protocol === "data:" && location.href.startsWith("data:text/")) ||
-        (!/overlay|gamepad/i.test(navigator.userAgent+" "+window.name) && !!surface(new URL(location.href)));
+    // Starlight calls this once. A transient rejection must not consume that
+    // only chance to start. All checks are repeated before any activation.
+    trace("Вход main");
     let area = current();
-    if (!area && !provisional()) return;
+    if (!area && !canWait()) return;
+    let waitingForRoute = !route();
     scope[mark]?.();
     const boot = performance.now();
     const links = new Map<HTMLAnchorElement,Edit>();
@@ -77,14 +68,15 @@ export default async function main() {
             showBadge();
         } catch { /* A diagnostic reply never grants or extends a lease. */ }
     }
-    const priority = priorities(allowed,()=>count("priority"));
-    const recovery = rescue(allowed,()=>count("rescued"));
-    const media = createMedia(allowed,count,()=>area==="market");
+    // No observers during bootstrap or a denied first request.
+    let priority:ReturnType<typeof priorities>;
+    let recovery:ReturnType<typeof rescue>;
+    let media:ReturnType<typeof createMedia>;
     const summary = () => 'Ссылки '+counts.links+' · IMG '+counts.images+' · srcset '+counts.sets+
         ' · отложенные '+counts.lazy+' · фоны '+counts.backgrounds+' · возвраты '+counts.restored+
         ' · приоритет '+counts.priority+' · резерв '+counts.rescued;
     function log(message:string) {
-        try { console.info("[Store Akamai] "+message); } catch { /* optional console */ }
+        try { if (current()) console.info("[Store Akamai] "+message); } catch { /* optional console */ }
     }
     function count(kind:keyof typeof counts) {
         counts[kind]++;
@@ -104,7 +96,7 @@ export default async function main() {
     function showBadge() {
         clearBadge();
         badge = document.createElement("div");
-        badge.textContent = "Store Akamai 0.2.1 · "+summary();
+        badge.textContent = "Store Akamai 0.2.2 · "+summary();
         badge.style.cssText = "position:fixed;top:12px;right:12px;z-index:2147483647;pointer-events:none;color:white;background:#14263b;padding:12px;font:14px sans-serif";
         document.body.append(badge);
         badgeTimer = window.setTimeout(clearBadge,5000);
@@ -171,6 +163,9 @@ export default async function main() {
     }
     function start() {
         if (observer || !valid()) return;
+        priority ??= priorities(allowed,()=>count("priority"));
+        recovery ??= rescue(allowed,()=>count("rescued"));
+        media ??= createMedia(allowed,count,()=>area==="market");
         const selector = (area==="store" ? "a[href]," : "")+graphics;
         observer = new MutationObserver(records=>{
             if (!allowed()) {
@@ -250,6 +245,7 @@ export default async function main() {
     }
     function failure() {
         interrupt();
+        trace("Ошибка связи");
         retries++;
         schedule(Math.min(30000,300*2**Math.min(7,retries-1)));
         if (retries >= 3 && !lost && eligible()) {
@@ -279,8 +275,9 @@ export default async function main() {
             if (lost) { log("Связь восстановлена"); lost = false; }
             // No DOM queries during a denied lease, including on first boot.
             blocked=false;
-            if (!grant) { reset(); schedule(5000); return; }
+            if (!grant) { trace("Защитная пауза"); reset(); schedule(5000); return; }
             if (sensitive()) { blocked=true; interrupt(); return; }
+            trace("Разрешение получено");
             schedule(300);
             last = sent;
             wall = time;
@@ -296,30 +293,57 @@ export default async function main() {
     }
     function tick() {
         if (dead) return;
+        try { step(); }
+        catch {
+            interrupt();
+            trace("Ошибка запуска");
+            if (performance.now()-boot < 60000) schedule(1000);
+            else close();
+        }
+    }
+    function step() {
         clearTimeout(timer);
-        const route = current();
-        if (area !== route) {
+        const nextArea = current();
+        if (area !== nextArea) {
             interrupt();
             attach(false);
-            area = route;
+            area = nextArea;
             shown=false;
         }
-        if (!route) {
-            if (!announced && (!provisional() || performance.now()-boot > 15000)) { close(); return; }
-            if (!announced || !document.hidden) schedule(announced ? 1800 : 300);
+        const age = performance.now()-boot;
+        if (!area) {
+            if (!announced) {
+                if (!canWait() || age>=60000) { trace("Выход · ожидание завершено"); close(); return; }
+                if (!route()) waitingForRoute=true;
+                schedule(age<3000 ? 150 : age<15000 ? 500 : 2000);
+            } else if (!document.hidden) schedule(1800);
             return;
         }
-        if (!ready()) { interrupt(); schedule(300); return; }
+        if (waitingForRoute) {
+            moduleMarker();
+            trace("Вход main");
+            trace("Маршрут подтверждён");
+            waitingForRoute=false;
+        }
+        if (!ready()) {
+            interrupt();
+            trace("Ожидание · документ");
+            schedule(age<3000 ? 100 : 500);
+            return;
+        }
         attach(true);
         if (document.hidden) {
             interrupt();
-            // One missed-event check only. Then wait for visibility/pageshow.
-            if (!hiddenCheck) schedule(1800);
+            trace("Ожидание · видимость");
+            // During first navigation CEF may miss both focus and visibility
+            // events. Use bounded probes only until the first visible check.
+            if (!announced && age<60000) schedule(age<3000 ? 300 : age<15000 ? 1000 : 5000);
+            else if (!hiddenCheck) schedule(1800);
             hiddenCheck=true;
             return;
         }
         hiddenCheck=false;
-        if (!announced) { announced = true; log("Страница готова"); }
+        if (!announced) { announced = true; trace("Страница готова"); }
         if (observer && !valid()) reset();
         if (!pending) void check();
     }

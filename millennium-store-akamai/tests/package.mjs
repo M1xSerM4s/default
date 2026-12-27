@@ -2,8 +2,8 @@ import {execFileSync} from 'node:child_process';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 export const id='com.m1xserm4s.storeakamai';
-export const query=q=>execFileSync(process.execPath,[
-    'node_modules/@steambrew/starlight/bin/starlight.js','-i','build/'+id+'.star','-q',q
+export const query=(q,file='build/'+id+'.star')=>execFileSync(process.execPath,[
+    'node_modules/@steambrew/starlight/bin/starlight.js','-i',file,'-q',q
 ],{encoding:'utf8'});
 
 export async function client() {

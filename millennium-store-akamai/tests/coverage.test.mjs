@@ -139,7 +139,7 @@ test('community, news, profile, market, wishlist: graphics only, sensitive and f
         assert.deepEqual(await p.evaluate(()=>[document.links[0].getAttribute('href'),...Array.from(document.images,i=>i.dataset.src)]),['/app/620/',picture(img,false),img,img+'&token=1']);
     }
 });
-test('built client library: desktop and route guards, visible online cover, game shutdown',async t=>{
+async function desktop(t) {
     const {p}=await page(t,'https://steamloopback.host/',`<div class="vkanknXlxnc-"><img width=100 height=100 src="${img}"><img width=90 height=90 src="https://steamloopback.host/local.jpg"></div><img src="${img}">`);
     await p.evaluate(source=>{
         window.name="SP Desktop_uid0";
@@ -153,11 +153,58 @@ test('built client library: desktop and route guards, visible online cover, game
         const jsx=(type,props)=>({type,props});
         window.SP_REACT={useState:v=>[v,()=>{}],useEffect(){}};
         window.SP_JSX_FACTORY={jsx,jsxs:jsx};
-        window.MILLENNIUM_API={definePlugin:fn=>fn,Field:'field',ToggleField:'toggle'};
+        window.MILLENNIUM_API={definePlugin:fn=>fn,Field:'field',ToggleField:'toggle',
+            Router:{WindowStore:{SteamUIWindows:[view]}}};
         window.Millennium={exposeObj(){}};
         window.MILLENNIUM_BACKEND_IPC={postMessage(){}};
         (0,eval)(source);
     },query('frontend:bundle.js'));
+    return p;
+}
+function libraryLabel() {
+    return Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children[1].props.children;
+}
+test('desktop SDK fallback requires unique focused main window, non-overlay, active and visible root',async t=>{
+    const p=await desktop(t);
+    await p.evaluate(()=>{
+        window.SteamUIStore.GetFocusedWindowInstance=()=>null;
+        window.view.LocationPathName='/index.html';
+        window.view.IsMainDesktopWindow=()=>true;
+        window.view.IsOverlayWindow=()=>false;
+    });
+    await p.waitForTimeout(4900);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+    assert.doesNotMatch(await p.evaluate(libraryLabel),/распознана/);
+    await p.evaluate(()=>{
+        window.view.IsOverlayWindow=()=>true;
+        document.body.classList.add('Bxv-rzq11qA-');
+    });
+    await p.waitForTimeout(700);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+    await p.evaluate(()=>{
+        window.view.IsOverlayWindow=()=>false;
+        document.querySelector('div').style.display='none';
+    });
+    await p.waitForTimeout(700);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+    await p.evaluate(()=>{
+        window.MILLENNIUM_API.Router.WindowStore.SteamUIWindows.push(window.view);
+        document.querySelector('div').style.display='';
+    });
+    await p.waitForTimeout(700);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+    await p.evaluate(()=>window.MILLENNIUM_API.Router.WindowStore.SteamUIWindows.pop() && true);
+    await p.waitForFunction(()=>document.images[0].src.includes('akamai'),null,{timeout:3000});
+    await p.keyboard.press('Control+Shift+KeyK');
+    assert.match(await p.locator('body').innerText(),/Библиотека · IMG 1/);
+    await p.evaluate(()=>window.view.LocationPathName='/browser');
+    await p.waitForTimeout(650);
+    const status=await p.evaluate(libraryLabel);
+    assert.match(status,/Библиотека · распознана .*замен IMG 1/);
+    assert.doesNotMatch(status,/https|Desktop|index|730|browser/);
+});
+test('built client library: desktop and route guards, visible online cover, game shutdown',async t=>{
+    const p=await desktop(t);
     await p.waitForTimeout(4900);
     assert.equal(await p.evaluate(()=>document.images[0].src),img);
     await p.evaluate(()=>window.view.LocationPathName='/library/home');

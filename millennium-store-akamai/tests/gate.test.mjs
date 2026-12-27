@@ -5,7 +5,7 @@ import {client,id,query} from './package.mjs';
 test('STAR: expected metadata, lifecycle and two bundles',()=>{
     const meta=JSON.parse(query('metadata'));
     assert.equal(meta.id,id);
-    assert.equal(meta.version,'0.2.1');
+    assert.equal(meta.version,'0.2.2');
     assert.equal(meta.entry,'backend/main.lua');
     assert.match(query('backend:backend/main.lua'),/ready/);
     for(const key of ['frontend','webkit']) {
