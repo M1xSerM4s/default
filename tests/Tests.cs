@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -36,7 +38,17 @@ sealed class Tests : ISystem
     static Node Group(params INode[] items) => new Node { Items = items };
     static Node Doc(string url) => new Node { IsDocument=true, Value=url };
     Node tree, second;
-    public Page Document(IntPtr h)
+    public Activity hints;
+    public Activity Signals() => hints;
+    public TaskCompletionSource<Page> slow;
+    public CancellationToken lastToken;
+    public Task<Page> Document(IntPtr h, CancellationToken token)
+    {
+        lastToken = token;
+        if (slow != null) { reads++; return slow.Task; }
+        return Task.FromResult(FakePage(h));
+    }
+    Page FakePage(IntPtr h)
     {
         reads++;
         if (reads == 2 && second != null) return Page.Select(second);
@@ -73,9 +85,9 @@ sealed class Tests : ISystem
         Verify(f.opened=="steam://openurl/"+Url(Game),"Steam target");
         f.page=Url(Game); f.At(4500); f.page=Game; f.At(5000); f.At(60000);
         Verify(f.opens==1,"Back");
-        f.page="https://store.steampowered.com/"; f.At(61000); f.page=Game; f.At(61500);
+        f.page="https://store.steampowered.com/"; f.hints.Input=1; f.At(61000); f.At(62300); f.page=Game; f.At(63200);
         Verify(f.opens==1,"brief redirect");
-        f.page="https://store.steampowered.com/"; f.At(62000); f.At(63000); f.page=Game; f.At(64000);
+        f.page="https://store.steampowered.com/"; f.hints.Input=2; f.At(64200); f.At(65600); f.At(66500); f.page=Game; f.hints.Input=3; f.At(67000); f.At(68800);
         Verify(f.opens==2,"new visit");
         f = new Tests { page=Url(Game) }; f.At(0); f.At(4000); f.page=Game; f.At(5000);
         Verify(f.opens==0,"already Akamai and Back");
@@ -157,6 +169,86 @@ sealed class Tests : ISystem
         f = new Tests{tree=Group(shell,Doc(""))};
         f.At(0); f.Now=4000;
         Verify(f.monitor.Tick()==Page.NoValue && f.opens==0,"status without URL");
+        const string home = "https://store.steampowered.com/";
+        f = new Tests { page=Url(Game) };
+        f.At(0);
+        for(int t=4000;t<64000;t+=450) f.At(t);
+        Verify(f.reads==5 && f.checks==135 && f.opens==0,"idle minute: 5 document scans / 134 active ticks");
+        f = new Tests { page=home };
+        f.At(0);
+        for(int t=4000;t<64000;t+=450)
+        {
+            f.hints.Input=(uint)t;
+            f.hints.LogTime=t;
+            f.At(t);
+        }
+        Verify(f.reads<=27 && f.reads>=20,"continuous activity capped at 27 scans per minute");
+        f = new Tests();
+        f.At(0); f.At(4000);
+        int prior=f.checks;
+        for(int t=4450;t<14000;t+=450)
+        {
+            f.hints.Input=(uint)t;
+            f.hints.LogTime=t;
+            f.At(t);
+        }
+        f.At(13999);
+        Verify(f.checks-prior==23 && f.reads==2 && f.opens==1,"10 seconds silent even with signals, game checks continue");
+        f.At(14000);
+        Verify(f.reads==3 && f.opens==1,"read after cooldown without duplicate");
+        f = new Tests();
+        f.At(0); f.At(4000); f.current=620; f.Now=4450;
+        Verify(f.monitor.Tick()=="game" && f.reads==2,"game detected inside silence");
+        f.current=0; f.At(4900); f.At(8900); f.At(13999);
+        Verify(f.reads==2,"short game cannot shorten silence");
+        f.At(14000); Verify(f.reads==3 && f.opens==1,"resume after silence and short game");
+        f = new Tests();
+        f.At(0); f.At(4000); f.current=620; f.At(4450); f.At(19000);
+        f.page=portal; f.current=0; f.At(20000); f.At(23999);
+        Verify(f.reads==2,"long game outlasts silence");
+        f.At(24000); f.At(24900);
+        Verify(f.opens==2 && f.opened=="steam://openurl/"+Url(portal),"resume after long game and confirm new visit");
+        f = new Tests { page=home };
+        f.At(0); f.At(4000); f.page=portal; f.At(15999);
+        Verify(f.reads==1,"no signal does not trigger busy polling");
+        f.At(16000);
+        Verify(f.opens==1 && f.reads==3,"direct openurl without either signal");
+        foreach(bool input in new[]{true,false})
+        {
+            f = new Tests { page=home };
+            f.At(0); f.At(4000); f.page=portal;
+            if (input) f.hints.Input=42; else f.hints.LogTime=42;
+            for(int t=4450;t<=6250;t+=450) f.At(t);
+            Verify(f.opens==1 && f.reads==3,input ? "input triggers read within 2.25 s" : "log metadata alone triggers direct URL");
+        }
+        f = new Tests { page=home };
+        f.At(0); f.At(4000); f.page=portal; f.hints.Input=1; f.At(7000);
+        f.page=Game; f.hints.Input=2; f.At(7450); f.At(7900);
+        Verify(f.opens==1 && f.opened=="steam://openurl/"+Url(Game),"rapid hints coalesced to latest document");
+        f = new Tests { page=Url(Game) };
+        f.At(0); f.At(4000); f.page=portal; f.hints.Input=1; f.At(7000); f.At(7450);
+        f.page=Game; f.At(8350); f.At(22000);
+        Verify(f.opens==0,"brief visit and Back remain suppressed");
+        f = new Tests { page=Url(Game) };
+        f.At(0); f.At(4000); f.page=portal; f.hints.Input=1; f.At(7000); f.At(7450);
+        f.page="https://store.steampowered.com/app/1/"; f.At(8350);
+        Verify(f.opens==0,"different destination restarts visit confirmation");
+        f.At(9250); Verify(f.opens==1 && f.opened=="steam://openurl/"+Url(f.page),"stable final destination confirmed");
+        f = new Tests { page=home, loseAt=2 };
+        f.At(0); f.At(4000); f.At(4450); f.page=portal; f.At(4900);
+        Verify(f.opens==1,"focus return reads direct openurl without hint");
+        f = new Tests { slow=new TaskCompletionSource<Page>(), startAt=3 };
+        f.At(0); f.Now=4000;
+        Verify(f.monitor.Tick()=="game" && f.lastToken.IsCancellationRequested,"game interrupts pending UIA after 450 ms");
+        f.current=0; f.At(5000); f.At(9000);
+        Verify(f.reads==1 && f.opens==0,"no overlapping requests while discarded read is pending");
+        f.slow.SetResult(new Page(portal)); f.slow=null; f.page=Game; f.At(9450);
+        Verify(f.opens==1 && f.opened=="steam://openurl/"+Url(Game),"late result discarded, fresh page revalidated");
+        f = new Tests { page=home };
+        f.At(0); f.At(4000); f.monitor.Pause(true); f.hints.Input=1; f.At(19000);
+        Verify(f.reads==1,"manual pause suppresses fallback");
+        f.monitor.Pause(false); f.At(19500); f.At(23500);
+        Verify(f.reads==2,"manual resume resets schedule");
         Console.WriteLine(passed+" passed");
     }
 }

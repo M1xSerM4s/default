@@ -1,3 +1,5 @@
+using System.Threading;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
@@ -63,7 +65,8 @@ internal interface ISystem
 {
     string BlockReason();
     IntPtr MainWindow();
-    Page Document(IntPtr window);
+    Activity Signals();
+    Task<Page> Document(IntPtr window, CancellationToken token);
     void Open(IntPtr window, string target);
     long Now { get; }
 }
@@ -73,6 +76,53 @@ internal sealed class MonitorLoop
     readonly ISystem system;
     uint handled;
     long? awaySince;
+    uint awayId;
+    readonly Schedule schedule = new Schedule();
+    string lastStatus = "Ожидание страницы игры";
+    CancellationTokenSource active;
+    Task<Page> pending;
+
+    string Suspend(string status)
+    {
+        awaySince = null;
+        schedule.Reset();
+        return status;
+    }
+
+    // Keep game checks running even if a cross-process COM call is slow.
+    // An abandoned call must finish before another UIA task can be started.
+    Page Read(IntPtr window, int version)
+    {
+        using (var source = new CancellationTokenSource())
+        {
+            lock (sync)
+            {
+                if (paused || version != revision) return new Page(null, "Ручная пауза");
+                active = source;
+            }
+            try
+            {
+                long started = system.Now;
+                pending = system.Document(window, source.Token);
+                while (!pending.IsCompleted && Task.WaitAny(new Task[]{pending}, 450) < 0)
+                {
+                    string stop = Check(version);
+                    if (stop != null) return new Page(null, Suspend(stop));
+                    if (system.MainWindow() != window) return new Page(null, Suspend("Смена окна"));
+                    if (system.Now - started >= 2700) return new Page(null, "Долгий ответ UIA");
+                }
+                if (version != revision || paused) return new Page(null, "Ручная пауза");
+                Page result = pending.GetAwaiter().GetResult();
+                pending = null;
+                return system.Now - started >= 2700 ? new Page(null, "Долгий ответ UIA") : result;
+            }
+            finally
+            {
+                lock (sync) active = null;
+                source.Cancel();
+            }
+        }
+    }
 
     bool SameVisit(string url, uint id)
     {
@@ -85,7 +135,12 @@ internal sealed class MonitorLoop
             awaySince = null;
             return false;
         }
-        if (!awaySince.HasValue) awaySince = system.Now;
+        if (!awaySince.HasValue || awayId != id)
+        {
+            awaySince = system.Now;
+            awayId = id;
+            schedule.ConfirmLater(system.Now);
+        }
         if (system.Now - awaySince.Value < 900) return true;
         handled = 0;
         awaySince = null;
@@ -99,7 +154,7 @@ internal sealed class MonitorLoop
     public MonitorLoop(ISystem s) { system = s; }
     public void Pause(bool value)
     {
-        lock (sync) { paused = value; revision++; }
+        lock (sync) { paused = value; revision++; active?.Cancel(); }
     }
     string Check(int version)
     {
@@ -110,7 +165,9 @@ internal sealed class MonitorLoop
         if (system.Now - quietSince.Value < 4000) return "Ожидание 4 с после проверки";
         return paused || revision != version ? "Ручная пауза" : null;
     }
-    public string Tick()
+    public string Tick() => lastStatus = Poll();
+
+    string Poll()
     {
         try
         {
@@ -118,13 +175,22 @@ internal sealed class MonitorLoop
             if (checkedRevision != version)
             {
                 checkedRevision = version;
+                schedule.Reset();
                 awaySince = quietSince = null;
             }
             string stop = Check(version);
-            if (stop != null) { awaySince = null; return stop; }
+            if (stop != null) return Suspend(stop);
+            if (schedule.Silent(system.Now)) return "Запрос отправлен — ожидание Steam";
+            if (pending != null)
+            {
+                if (!pending.IsCompleted) return "Долгий ответ UIA";
+                _ = pending.Exception;
+                pending = null;
+            }
             IntPtr window = system.MainWindow();
-            if (window == IntPtr.Zero) { awaySince = null; return "Ожидание главного окна Steam"; }
-            Page page = system.Document(window);
+            if (window == IntPtr.Zero) return Suspend("Ожидание главного окна Steam");
+            if (!schedule.Due(system.Now, window, system.Signals())) return lastStatus;
+            Page page = Read(window, version);
             string url = page.Url;
             if (url == null) { awaySince = null; return page.Status; }
             uint id;
@@ -133,27 +199,31 @@ internal sealed class MonitorLoop
             if (target == null) return "Ожидание страницы игры";
             if (target == url) { handled = id; return "Akamai уже указан"; }
             stop = Check(version);
-            if (stop != null) { awaySince = null; return stop; }
+            if (stop != null) return Suspend(stop);
             if (system.MainWindow() != window) return "Смена окна";
-            Page confirmed = system.Document(window);
+            Page confirmed = Read(window, version);
             if (confirmed.Url == null) return confirmed.Status;
             if (confirmed.Url != url)
+            {
+                schedule.ConfirmLater(system.Now);
                 return "Окно или страница изменились";
+            }
             stop = Check(version);
-            if (stop != null) { awaySince = null; return stop; }
+            if (stop != null) return Suspend(stop);
             lock (sync)
             {
                 if (paused || revision != version) return "Ручная пауза";
                 if (system.MainWindow() != window) return "Смена окна";
                 handled = id;
-                system.Open(window, "steam://openurl/" + target);
+                try { system.Open(window, "steam://openurl/" + target); }
+                finally { schedule.Dispatched(system.Now); }
             }
             return "Запрос Akamai отправлен";
         }
         catch (Exception)
         {
             awaySince = quietSince = null;
-            return "Пауза — ошибка проверки или запуска";
+            return Suspend("Пауза — ошибка проверки или запуска");
         }
     }
 }

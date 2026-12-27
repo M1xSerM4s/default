@@ -1,3 +1,4 @@
+using System.Threading;
 using System;
 using System.Collections.Generic;
 
@@ -20,7 +21,7 @@ internal sealed class Page
     public readonly string Url, Status;
     public Page(string url, string status = null) { Url = url; Status = status; }
 
-    public static Page Select(INode root)
+    public static Page Select(INode root, CancellationToken token = default)
     {
         var pending = new Queue<INode>();
         pending.Enqueue(root);
@@ -29,8 +30,10 @@ internal sealed class Page
         bool missing = false;
         while (pending.Count != 0)
         {
+            token.ThrowIfCancellationRequested();
             foreach (var node in pending.Dequeue().Children())
             {
+                token.ThrowIfCancellationRequested();
                 if (++visited > 1500) return new Page(null, "Превышен лимит обхода UIA");
                 if (!node.IsDocument) { pending.Enqueue(node); continue; }
                 if (!node.Visible) continue;

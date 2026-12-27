@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Interop.UIAutomationClient;
 using Microsoft.Win32;
 using Entry = ProcessTracker.Entry;
@@ -189,7 +191,28 @@ internal sealed class WindowsSystem : ISystem
         return GetForegroundWindow() == h ? h : IntPtr.Zero;
     }
 
-    // Created on the monitoring thread (MTA). Use the Windows UIA COM API
+    [StructLayout(LayoutKind.Sequential)]
+    struct LastInput { public uint Size, Time; }
+    [DllImport("user32")] static extern bool GetLastInputInfo(ref LastInput info);
+
+    public Activity Signals()
+    {
+        var result = new Activity();
+        var info = new LastInput { Size = 8 };
+        if (GetLastInputInfo(ref info)) result.Input = info.Time;
+        try
+        {
+            // Metadata only. File absence and rotation are normal.
+            var log = new FileInfo(Path.Combine(Path.GetDirectoryName(steamPath), "logs", "webhelper_js.txt"));
+            if (log.Exists) result.LogTime = log.LastWriteTimeUtc.Ticks;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (System.Security.SecurityException) { }
+        return result;
+    }
+
+    // A single outstanding MTA worker reads UIA. Use the Windows UIA COM API
     // because the .NET Framework wrapper lacks LegacyIAccessible.Value.
     IUIAutomation automation;
     sealed class Node : INode
@@ -222,10 +245,14 @@ internal sealed class WindowsSystem : ISystem
         }
     }
 
-    public Page Document(IntPtr window)
+    public Task<Page> Document(IntPtr window, CancellationToken token)
     {
-        if (automation == null) automation = new CUIAutomation();
-        return Page.Select(new Node(automation.ElementFromHandle(window), automation.RawViewWalker));
+        return Task.Run(() => {
+            token.ThrowIfCancellationRequested();
+            if (GetForegroundWindow() != window) return new Page(null, "Смена окна");
+            if (automation == null) automation = new CUIAutomation();
+            return Page.Select(new Node(automation.ElementFromHandle(window), automation.RawViewWalker), token);
+        }, token);
     }
 
     public void Open(IntPtr window, string target)
