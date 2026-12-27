@@ -1,0 +1,184 @@
+import {test,before,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+import {client,query} from './package.mjs';
+import {picture} from '../webview/rules.ts';
+const origin='https://steamcommunity.com';
+const base='https://images.steamusercontent.com/ugc/13560700900787530535/139A6CCE68392396887103518E0361D86E6B4391/';
+const art=base+'?ima=fit&impolicy=Letterbox&imcolor=%23000000&imw=322&imh=181&letterbox=true';
+const bg=base+'?imw=200&&ima=fit&impolicy=Letterbox&imcolor=%23000000&letterbox=false';
+const img='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/library_600x900.jpg?t=1793054556';
+const code=query('webkit:bundle.js');
+const alt=s=>s.replace('images.','images.akamai.');
+const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+let browser;
+before(async()=>browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true,args:["--force-effective-connection-type=4G"]}));
+after(async()=>browser?.close());
+
+async function page(t,path,body='',mode='ok') {
+    const p=await browser.newPage({userAgent:'Valve Steam Client/1',viewport:{width:900,height:600}});
+    const errors=[],urls=[],waiting=[];
+    t.after(async()=>{await p.close();assert.deepEqual(errors,[])});
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.route('**/*',async r=>{
+        const u=r.request().url();
+        if(r.request().resourceType()==='document')return r.fulfill({contentType:'text/html',body:'<body><a href="/app/620/">A</a>'+body+'</body>'});
+        urls.push(u);
+        if(u.startsWith(base)){
+            if(mode==='hang')return;
+            if(mode==='error'||mode==='slowAlt')return r.abort();
+        }
+        if(u.startsWith('https://images.akamai.') && mode==='slowAlt') {
+            waiting.push(()=>r.fulfill({contentType:'image/png',body:pixel}).catch(()=>{}));return;
+        }
+        if(u.includes('shared.fastly.'))return;
+        return r.fulfill({contentType:'image/png',body:pixel,headers:{'cache-control':'max-age=600'}});
+    });
+    await p.addInitScript(({code})=>{
+        window.calls=0;window.access=true;window.reads=0;
+        for(const proto of [Document.prototype,Element.prototype])for(const key of ['querySelectorAll','querySelector']){
+            const old=proto[key];proto[key]=function(...args){window.reads++;return old.apply(this,args)};
+        }
+        window.MILLENNIUM_API={ffi:()=>async()=>{window.calls++;return typeof window.access==='function'?window.access():window.access}};
+        (0,eval)(code);
+    },{code});
+    await p.goto(path.startsWith('https:')?path:origin+path,{waitUntil:'domcontentloaded'});
+    return {p,urls,waiting};
+}
+const ready=p=>p.waitForFunction(()=>window.calls>0,null,{timeout:2500});
+test('Workshop visible original timeout and CSS fallback keep exact queries, no offscreen or signed request',async t=>{
+    const {p,urls}=await page(t,'/workshop/?l=russian',`<img width=322 height=181 src="${art}">
+        <div class="itemPreviewHolder" onclick="void 0" style="background:url('${bg}') center center no-repeat;width:200px;height:160px"></div>
+        <img width=40 height=40 src="${art}&sig=123"><img width=100 height=60 style="position:absolute;top:5000px" src="${art.replace('322','200')}">`,'hang');
+    await ready(p);
+    await p.waitForFunction(()=>document.images[0].fetchPriority==='high');
+    assert.equal(await p.evaluate(()=>document.images[0].src),art);
+    assert.ok(!urls.some(x=>x.includes('akamai')));
+    await p.waitForFunction(()=>document.images[0].src.includes('akamai') && document.querySelector('div').style.backgroundImage.includes('akamai'),null,{timeout:14500});
+    assert.equal(await p.evaluate(()=>document.images[0].src),alt(art));
+    assert.match(await p.locator('div').getAttribute('style'),/200&&ima=fit/);
+    assert.deepEqual([...new Set(urls.filter(x=>x.includes('akamai')))].sort(),[alt(art),alt(bg)].sort());
+    assert.equal(await p.locator('a').getAttribute('href'),'/app/620/');
+    await p.keyboard.press('Alt+Shift+KeyK');
+    assert.match(await p.locator('body').innerText(),/резерв 2/);
+});
+test('healthy CSS and IMG have no alternative traffic after deadline',async t=>{
+    const {p,urls}=await page(t,'/workshop/',`<img width=80 height=80 src="${art}"><div class="itemPreviewHolder" style="width:80px;height:80px;background:url('${bg}')"></div>`);
+    await ready(p);await p.waitForTimeout(9000);
+    assert.deepEqual(urls.sort(),[art,bg].sort());
+});
+test('Workshop lazy priority affects browser scheduling before request, no forced eager fetch',async t=>{
+    const {p,urls}=await page(t,'/workshop/browse/?appid=294100&l=russian');
+    await ready(p);
+    const session=await p.context().newCDPSession(p);
+    const priorities=[];
+    session.on('Network.requestWillBeSent',e=>{if(e.request.url===art)priorities.push(e.request.initialPriority)});
+    await session.send('Network.enable');
+    await p.evaluate(src=>{document.body.innerHTML=`<img width=320 height=181 style="position:absolute;top:2100px" loading="lazy" src="${src}">`},art);
+    await p.waitForFunction(()=>document.images[0].fetchPriority==='high',null,{timeout:2500});
+    assert.equal(urls.length,0);
+    await p.evaluate(()=>window.scrollTo(0,1900));
+    await p.waitForFunction(()=>document.images[0].naturalWidth>0);
+    assert.deepEqual(priorities,['High']);
+    assert.deepEqual(urls,[art]);
+});
+test('pause aborts delayed rescue, no writes from a late probe',async t=>{
+    const {p,waiting}=await page(t,'/app/294100/guides/',`<img width=100 height=100 src="${art}" role="button">`,'slowAlt');
+    await ready(p);await p.waitForTimeout(2000);assert.equal(waiting.length,1);
+    await p.evaluate(()=>window.access=false);await p.waitForTimeout(600);
+    await waiting[0]();await p.waitForTimeout(150);
+    assert.equal(await p.evaluate(()=>document.images[0].src),art);
+});
+test('game event: 4000 new cards during pause, no scans or loads, sparse lease, resume after last exit',async t=>{
+    const c=await client();await c.advance(8);
+    const {p,urls}=await page(t,'/workshop/');
+    await p.exposeFunction('permit',()=>c.allowed());
+    await p.evaluate(()=>window.access=()=>window.permit());
+    await ready(p);c.emit('life',{nInstanceID:1,bRunning:true});
+    await p.waitForTimeout(700);
+    const start=await p.evaluate(src=>{
+        const start=[window.calls,window.reads];
+        document.body.insertAdjacentHTML('beforeend',`<img data-delayed-image="${src}">`.repeat(4000));
+        return start;
+    },img);
+    await p.waitForTimeout(5350);
+    const [calls,reads,plain]=await p.evaluate(()=>[window.calls,window.reads,document.images[0].dataset.delayedImage]);
+    assert.equal(calls-start[0],1);assert.equal(reads,start[1]);assert.equal(plain,img);assert.equal(urls.length,0);
+    c.emit('life',{nInstanceID:1,bRunning:false});await c.advance(9);
+    await p.waitForFunction(()=>document.images[0].dataset.delayedImage.includes('akamai'),null,{timeout:6500});
+});
+test('hidden tab stops its wakeups, fresh visible grant and FFI loss',async t=>{
+    const {p}=await page(t,'/app/620/screenshots/',`<img data-src="${img}">`);await ready(p);
+    await p.evaluate(()=>{
+        window.ticks=0;
+        const schedule=window.setTimeout;
+        window.setTimeout=(fn,ms)=>schedule(()=>{window.ticks++;fn()},ms);
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await p.waitForTimeout(2100);
+    const a=await p.evaluate(()=>[window.calls,window.ticks]);
+    await p.waitForTimeout(2000);
+    assert.deepEqual(await p.evaluate(()=>[window.calls,window.ticks]),a);
+    await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+    await p.waitForFunction(()=>document.images[0].dataset.src.includes('akamai'));
+    await p.evaluate(()=>window.access=()=>Promise.reject(new Error()));
+    await p.waitForFunction(src=>document.images[0].dataset.src===src,img,{timeout:1500});
+});
+for(const route of ['/chat/','/id/sample/inventory/','/market/myhistory/','/tradeoffer/new/','/my/','/workshop/?token=1','/account/','/login/','/profiles/12345678901234567/edit/','/workshop/browse/?browsefilter=mysubscriptions']){
+    test('no activation '+route,async t=>{
+        const {p}=await page(t,route);await p.waitForTimeout(350);
+        assert.equal(await p.evaluate(()=>window.calls),0);
+    });
+}
+test('community, news, profile, market, wishlist: graphics only, sensitive and foreign attributes skipped',async t=>{
+    const {p}=await page(t,'/app/620/');
+    for(const url of ['/discussions/','/app/620/reviews/','/id/example/screenshots/','/app/620/guides/','/market/','https://store.steampowered.com/news/app/620','https://store.steampowered.com/wishlist/']){
+        await p.goto(url.startsWith('https:')?url:origin+url);await ready(p);
+        await p.evaluate(src=>document.body.innerHTML=`<a href="/app/620/">A</a><img data-src="${src}"><form><img data-src="${src}"></form><img data-src="${src}&token=1">`,img);
+        assert.deepEqual(await p.evaluate(()=>[document.links[0].getAttribute('href'),...Array.from(document.images,i=>i.dataset.src)]),['/app/620/',picture(img,false),img,img+'&token=1']);
+    }
+});
+test('built client library: desktop and route guards, visible online cover, game shutdown',async t=>{
+    const {p}=await page(t,'https://steamloopback.host/',`<div class="vkanknXlxnc-"><img width=100 height=100 src="${img}"><img width=90 height=90 src="https://steamloopback.host/local.jpg"></div><img src="${img}">`);
+    await p.evaluate(source=>{
+        window.name="SP Desktop_uid0";
+        const handler=fn=>({unregister(){}});
+        const view=window.view={BrowserWindow:window,LocationPathName:'/browser',BIsOverlayPath:()=>false};
+        window.SteamClient={GameSessions:{RegisterForAppLifetimeNotifications:fn=>{window.life=fn;return handler(fn)}},
+            Apps:{GetActiveGameActions:async()=>[],RegisterForGameActionStart:handler,RegisterForGameActionEnd:handler}};
+        window.appStore={m_bIsInitialized:true};
+        window.SteamUIStore={RunningApps:[],IsAnyAppRunning:()=>false,GetFocusedWindowInstance:()=>view};
+        window.__millennium_plugin_console_binding__=()=>{};
+        const jsx=(type,props)=>({type,props});
+        window.SP_REACT={useState:v=>[v,()=>{}],useEffect(){}};
+        window.SP_JSX_FACTORY={jsx,jsxs:jsx};
+        window.MILLENNIUM_API={definePlugin:fn=>fn,Field:'field',ToggleField:'toggle'};
+        window.Millennium={exposeObj(){}};
+        window.MILLENNIUM_BACKEND_IPC={postMessage(){}};
+        (0,eval)(source);
+    },query('frontend:bundle.js'));
+    await p.waitForTimeout(4900);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+    await p.evaluate(()=>window.view.LocationPathName='/library/home');
+    await p.waitForFunction(()=>document.images[0].src.includes('akamai'),null,{timeout:3000});
+    assert.deepEqual(await p.evaluate(()=>Array.from(document.images,i=>i.src)),[picture(img,false),'https://steamloopback.host/local.jpg',img]);
+    await p.keyboard.press('Alt+Shift+KeyK');
+    assert.match(await p.locator('body').innerText(),/Библиотека · IMG 1/);
+    const n=await p.evaluate(src=>{
+        window.life({bRunning:true,nInstanceID:1});
+        const start=window.reads;
+        document.body.firstElementChild.nextElementSibling.insertAdjacentHTML('afterbegin',`<img width=50 height=50 src="${src}">`.repeat(1000));
+        return start;
+    },img);
+    await p.waitForTimeout(1000);
+    assert.equal(await p.evaluate(()=>window.reads),n);
+    assert.equal(await p.evaluate(()=>document.images[0].src),img);
+});
+test('economy artwork requires market and exact path, no tokens, signatures, avatars or video',()=>{
+    const url='https://community.fastly.steamstatic.com/economy/image/'+'A'.repeat(150);
+    assert.equal(picture(url,false),null);
+    assert.equal(picture(url,false,true),url.replace('fastly','akamai'));
+    for(const u of [url+'?signature=1',url+'/../other',url.replace('.com/','.com.evil/'),url.replace('community','avatars'),art,art+'&sig=1',img+'.mpd',img+'&token=1'])
+        assert.equal(picture(u,false,true),null);
+});

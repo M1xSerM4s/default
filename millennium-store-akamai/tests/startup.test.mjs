@@ -12,7 +12,7 @@ for(const url of ['about:blank','data:text/html,']) test('provisional '+url+' wa
         document:{readyState:'loading',body:{},querySelector(){reads++;return null;},
             addEventListener(){listeners++},removeEventListener(){listeners--}},
         IntersectionObserver:class {},addEventListener(){listeners++},removeEventListener(){listeners--},
-        setInterval(fn){tick=fn;return 1},clearInterval(){},setTimeout,clearTimeout,
+        setTimeout(fn,ms){if(ms!==600)tick=fn;return 1},clearTimeout(){},URL,
         MILLENNIUM_API:{ffi:()=>async()=>{calls++;return false}},
         __millennium_plugin_console_binding__(){}
     };

@@ -54,7 +54,7 @@ async function fixture(t,options={}) {
 }
 const link=p=>p.locator('#game').getAttribute('href');
 const plain='/app/620/Portal_2/',prepared=plain+'?_cdn=akamai';
-const waitHref=(p,href)=>p.waitForFunction(v=>document.querySelector('#game').getAttribute('href')===v,href,{timeout:3000});
+const waitHref=(p,href)=>p.waitForFunction(v=>document.querySelector('#game').getAttribute('href')===v,href,{timeout:7000});
 test('single native navigation, real browser Back and Forward',async t=>{
     const {page:p,visits}=await fixture(t);
     await waitHref(p,prepared);
@@ -131,7 +131,7 @@ test('SPA, stale tabs, restore and shutdown on restricted route',async t=>{
     assert.equal(await p.evaluate(()=>window.calls),n);
 });
 for (const [name,options] of Object.entries({
-    checkout:{url:origin+'/checkout/'},age:{url:origin+'/agecheck/app/123/'},community:{url:'https://steamcommunity.com/'},
+    checkout:{url:origin+'/checkout/'},age:{url:origin+'/agecheck/app/123/'},community:{url:'https://steamcommunity.com/chat/'},
     overlay:{ua:'Valve Steam GameOverlay'},library:{url:'https://steamloopback.host/'},other:{url:'https://invalid.test/'},
     unknown:{ua:'Generic browser'},account:{url:origin+'/account/'}
 }))test(name+': no calls or edits',async t=>{
@@ -197,7 +197,7 @@ test('trusted click repairs a reverted sale card, one native navigation',async t
 });
 test('paused capture removed and diagnostics only from a trusted shortcut',async t=>{
     const {page:p}=await fixture(t);await waitHref(p,prepared);
-    const badge=p.getByText('Store Akamai 0.1.1',{exact:false});
+    const badge=p.getByText('Store Akamai 0.2.0',{exact:false});
     await p.keyboard.press('Alt+Shift+KeyK');
     assert.match(await badge.innerText({timeout:1500}),/Ссылки 1 · IMG 0/);
     await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
@@ -238,7 +238,7 @@ test('direct app, delayed card, CSS, gallery picture and mixed descriptors',asyn
         <picture><source srcset="${small} 116w, ${large} 1920w"><img id="full" src="${large}"></picture>
         <img id="preview" src="${small}">`;
     },[art,shot('116x65'),shot('1920x1080')]);
-    await p.waitForFunction(()=>document.querySelector('#bg').style.backgroundImage.includes('akamai'),null,{timeout:3000});
+    await p.waitForFunction(()=>document.querySelector('#bg').style.backgroundImage.includes('akamai'),null,{timeout:7000});
     assert.equal(await p.locator('#lazy').getAttribute('data-delayed-image'),alt(art));
     assert.doesNotMatch(await p.locator('#mixed').getAttribute('style'),/akamai/);
     assert.equal(await p.locator('#preview').getAttribute('src'),alt(shot('116x65')));

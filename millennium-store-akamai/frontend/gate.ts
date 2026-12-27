@@ -23,6 +23,7 @@ export class Gate {
     private previous = "";
     private lastWall = 0;
     manual = false;
+    onPause?:()=>void;
 
     private current(): UI | null {
         const library = window.appStore as typeof window.appStore & Library;
@@ -49,6 +50,7 @@ export class Gate {
         this.quiet = Infinity;
         this.last = -Infinity;
         this.busy = false;
+        this.onPause?.();
     }
 
     private event(set: Set<number>, id: number, start: boolean) {
@@ -156,6 +158,7 @@ export class Gate {
 
     report() {
         const state = this.status();
+        if (state !== ACTIVE) this.onPause?.();
         if (state !== this.previous) {
             this.previous = state;
             console.log(state);

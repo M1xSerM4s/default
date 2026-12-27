@@ -1,3 +1,4 @@
+import { library } from "./library";
 import { definePlugin, Field, ToggleField } from "millennium";
 import { useState, useEffect } from "react";
 import { Gate, UNKNOWN } from "./gate";
@@ -25,7 +26,7 @@ function Settings() {
         refresh(gate.status());
     };
     return <div>
-        {Field ? <Field label="Store Akamai" description="Разрешение на обработку публичного каталога">{state}</Field>
+        {Field ? <Field label="Store Akamai" description="Разрешение на обработку графики Steam">{state}</Field>
             : <p>Store Akamai — {state}</p>}
         {ToggleField ? <ToggleField label="Ручная пауза" checked={paused} onChange={change}/>
             : <button type="button" onClick={() => change(!paused)}>{paused ? "Снять паузу" : "Ручная пауза"}</button>}
@@ -35,7 +36,9 @@ function Settings() {
 export default definePlugin(() => {
     if (gate && dispose) return { title: "Store Akamai", icon: <span>A</span>, content: <Settings/>, onDismount: dispose };
     const monitor = gate = new Gate();
-    const timer = window.setInterval(() => { void monitor.sample(); }, 500);
+    const desktop = library(()=>monitor.allowed());
+    monitor.onPause = () => { try { desktop.stop(); } catch { /* destroyed popup */ } };
+    const timer = window.setInterval(() => { void monitor.sample().then(desktop.tick); }, 500);
     void monitor.sample();
     // A cached client document keeps its event subscriptions and manual switch.
     // Require a new stable snapshot after every lifecycle interruption.

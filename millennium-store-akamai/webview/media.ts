@@ -3,9 +3,12 @@ import { picture, background } from "./rules";
 export const attributes = ["srcset","data-srcset","data-src","data-lazy-src","data-delayed-image","src"];
 type Edit = { before:string; after:string };
 type Kind = "images" | "sets" | "lazy" | "backgrounds" | "restored";
-export const excluded = "form,video,audio,[onclick],[download],[data-method],[contenteditable],button,[role=button]";
+// Workshop holders are inside div[onclick] and role=button cards. Their
+// thumbnails can be prioritized independently of link/navigation policy.
+export const privateArea = "form,video,audio,[download],[data-method],[contenteditable],button,[role=dialog],dialog,#chat,[data-chat],.chatWindow,.tradeoffer,.inventory_page,.market_listing_buy_button";
+export const excluded = privateArea+",[onclick],[role=button]";
 
-export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void) {
+export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market:()=>boolean) {
     const changes = new WeakMap<Element, Map<string,Edit>>();
     const lazy = new Set<HTMLElement>();
     const failed = new WeakSet<Element>();
@@ -52,8 +55,9 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void) {
     // CSS has no load/error event. Test at most four visible backgrounds
     // concurrently, keeping the original until the replacement decodes.
     function checkBackground(el:HTMLElement) {
-        const before = el.style.backgroundImage;
-        const after = background(before);
+        const property = market() && el.style.getPropertyValue("--bg-image") ? "--bg-image" : "background-image";
+        const before = el.style.getPropertyValue(property).trim();
+        const after = background(before,market());
         if (!after || tried.get(el) === after || probes.size >= 4) return;
         tried.set(el,after);
         const probe = new Image();
@@ -61,8 +65,8 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void) {
         probe.onerror = () => stopProbe(probe);
         probe.onload = () => {
             if (probe.naturalWidth && allowed() && el.isConnected && !el.closest(excluded) &&
-                el.style.backgroundImage === before) {
-                el.style.setProperty("background-image",'url("'+after+'")',el.style.getPropertyPriority("background-image"));
+                el.style.getPropertyValue(property).trim() === before) {
+                el.style.setProperty(property,'url("'+after+'")',el.style.getPropertyPriority(property));
                 count("backgrounds");
             }
             stopProbe(probe);
@@ -100,7 +104,7 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void) {
     }
     function edit(el:Element) {
         if (!(el instanceof HTMLElement)) return;
-        if (el.style.backgroundImage && background(el.style.backgroundImage)) viewport.observe(el);
+        if (background(el.style.backgroundImage,market()) || (market() && background(el.style.getPropertyValue("--bg-image").trim(),true))) viewport.observe(el);
         if (failed.has(el) || !(el instanceof HTMLImageElement ||
             (el instanceof HTMLSourceElement && el.parentElement instanceof HTMLPictureElement))) return;
         const img = el instanceof HTMLImageElement ? el : el.parentElement?.querySelector("img");
@@ -117,7 +121,7 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void) {
             const copied = active && [...edits.values()].find(e=>e.after === before);
             if (copied) { edits.set(attr,copied); continue; }
             if (active && img?.complete && img.naturalWidth > 0) continue;
-            const after = picture(before,attr.endsWith("srcset"));
+            const after = picture(before,attr.endsWith("srcset"),market());
             if (!after) continue;
             if (!active) lazy.add(el);
             edits.set(attr,{before,after});
@@ -134,7 +138,7 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void) {
         let restored = 0;
         for (const el of visible) {
             if (!el.isConnected || el.closest(excluded)) { forget(el); continue; }
-            if (el.style.backgroundImage) checkBackground(el);
+            if (el.style.backgroundImage || market()) checkBackground(el);
             if (!(el instanceof HTMLImageElement)) continue;
             if (el.complete && el.naturalWidth) { waiting.delete(el); continue; }
             if (!waiting.has(el)) waiting.set(el,now);

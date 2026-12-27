@@ -65,7 +65,13 @@ export function prepare(raw: string): string | null {
 
 const fast = "https://shared.fastly.steamstatic.com";
 const akamai = "https://shared.akamai.steamstatic.com";
-function image(raw: string): string | null {
+function image(raw: string, market=false): string | null {
+    if (market && /^https:\/\/community\.fastly\.steamstatic\.com\/economy\/image\/[A-Za-z0-9_-]{100,512}$/.test(raw) ||
+        /^https:\/\/shared\.fastly\.steamstatic\.com\/community_assets\/images\/apps\/[1-9]\d{0,9}\/[a-f0-9]{40}\.jpg$/.test(raw) ||
+        /^https:\/\/clan\.fastly\.steamstatic\.com\/images\/[1-9]\d{0,9}\/[a-f0-9]{40}\.png$/.test(raw) ||
+        /^https:\/\/store\.fastly\.steamstatic\.com\/public\/images\/loyalty\/reactions\/still\/\d{1,4}\.png\?v=\d{1,4}$/.test(raw) ||
+        /^https:\/\/community\.fastly\.steamstatic\.com\/public\/images\/(?:skin_1\/(?:forum_icon_Comments|forum_icon_Unread|icon_PinnedPost|iconRules)\.png|\/sharedfiles\/guides\/categories\/strategy_\w+_default\.png\?v=2)$/.test(raw))
+        return raw.replace(".fastly.",".akamai.");
     if (!raw.startsWith(fast + "/")) return null;
     const suffix = raw.slice(fast.length);
     if (/^\/store_item_assets\/steam\/clusters\/seasonalsales\/[a-f0-9]{24}\/[a-f0-9]{40}\/(?:page_bg|tiled_bg)(?:_mobile)?(?:_alt)?_[a-z]+\.(?:jpg|webp)(?:\?t=\d{1,16})?$/.test(suffix))
@@ -74,23 +80,23 @@ function image(raw: string): string | null {
         ? akamai + suffix : null;
 }
 
-export function picture(raw: string, set: boolean): string | null {
+export function picture(raw: string, set: boolean, market=false): string | null {
     if (raw.length > 4096 || /[\r\n]/.test(raw)) return null;
-    if (!set) return image(raw);
+    if (!set) return image(raw,market);
     const result: string[] = [];
     for (const part of raw.split(",")) {
         const m = /^(\S+)(\s+(?:\d+w|\d+(?:\.\d+)?x))?$/.exec(part.trim());
         if (!m) return null;
-        const rewritten = image(m[1]) ?? (m[1].startsWith(akamai + "/") &&
+        const rewritten = image(m[1],market) ?? (m[1].startsWith(akamai + "/") &&
             image(fast + m[1].slice(akamai.length)) === m[1] ? m[1] : null);
         if (!rewritten) return null;
         result.push(rewritten + (m[2] ?? ""));
     }
-    return raw.includes(fast + "/") ? result.join(", ") : null;
+    return raw.includes(".fastly.steamstatic.com/") ? result.join(", ") : null;
 }
 
 // Accept one CSSOM URL only. Never rewrite the entire style attribute.
-export function background(value: string) {
+export function background(value: string, market=false) {
     const match = /^url\(\s*(["']?)(https:\/\/[^\s"')]+)\1\s*\)$/.exec(value);
-    return match ? picture(match[2],false) : null;
+    return match ? picture(match[2],false,market) : null;
 }
