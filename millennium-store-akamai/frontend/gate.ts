@@ -44,7 +44,7 @@ export class Gate {
         return any || ui.RunningApps.length !== 0;
     }
 
-    private invalidate() {
+    invalidate() {
         ++this.epoch;
         this.quiet = Infinity;
         this.last = -Infinity;

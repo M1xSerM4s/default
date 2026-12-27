@@ -28,6 +28,7 @@ async function fixture(t,options={}) {
         }
         if(request.resourceType()==='image'){
             assets.push(url);
+            if(options.hang && url.includes('akamai')) return;
             if(options.fail && url.includes('akamai'))return r.fulfill({status:404,body:''});
             return r.fulfill({contentType:'image/png',body:pixel});
         }
@@ -173,4 +174,127 @@ test('age check appearing inside a catalog document stops preparation',async t=>
     await waitHref(p,plain);
     const n=await p.evaluate(()=>window.calls);await p.waitForTimeout(450);
     assert.equal(await p.evaluate(()=>window.calls),n);
+});
+const solo='/app/2373990/Solo_Leveling_ARISE_OVERDRIVE/?snr=1_4_seasonalsale__646';
+const art='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1808500/542a243d39bd7ed791359be9e96c82f419b81475/capsule_231x87.jpg?t=1796894673';
+const hash='6e2f1aa804ce7e85757117e976c22ca0e7f90036';
+const shot=size=>'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2373990/'+hash+'/ss_'+hash+'.'+size+'.jpg?t=1781758887';
+const alt=s=>s.replace('fastly','akamai');
+
+test('trusted click repairs a reverted sale card, one native navigation',async t=>{
+    const {page:p,visits}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(h=>{
+        const a=document.querySelector('#game');
+        a.href=h;
+        a.addEventListener('pointerdown',()=>a.href=h);
+    },solo);
+    await waitHref(p,solo+'&_cdn=akamai');
+    await p.evaluate(h=>document.querySelector('#game').href=h,solo);
+    await waitHref(p,solo);
+    await p.locator('#game').click();
+    await p.waitForURL(origin+solo+'&_cdn=akamai',{timeout:3500});
+    assert.equal(visits.length,2);
+});
+test('paused capture removed and diagnostics only from a trusted shortcut',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    const badge=p.getByText('Store Akamai 0.1.1',{exact:false});
+    await p.keyboard.press('Alt+Shift+KeyK');
+    assert.match(await badge.innerText({timeout:1500}),/Ссылки 1 · IMG 0/);
+    await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
+    await p.keyboard.press('Alt+Shift+KeyK');assert.equal(await badge.count(),0);
+    await p.locator('#game').hover();await p.mouse.down();
+    assert.equal(await link(p),plain);await p.mouse.move(600,400);await p.mouse.up();
+});
+test('non-persisted pagehide, lost visibility events, restricted SPA and return',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    assert.equal(await link(p),plain);
+    await waitHref(p,prepared);
+    await p.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:true}) && true);
+    await waitHref(p,plain);
+    await p.evaluate(()=>delete document.hidden);await waitHref(p,prepared);
+    await p.evaluate(()=>history.pushState({},'','/checkout/'));await waitHref(p,plain);
+    const n=await p.evaluate(()=>window.calls);await p.waitForTimeout(650);
+    assert.equal(await p.evaluate(()=>window.calls),n);
+    await p.evaluate(()=>history.back());await waitHref(p,prepared);
+});
+test('three lost RPC replies, no late grant, then recovery',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(()=>{window.baseline=window.calls;window.mode='hung'});
+    await waitHref(p,plain);
+    await p.waitForFunction(()=>window.calls>=window.baseline+3,null,{timeout:5500});
+    await p.waitForTimeout(750);
+    await p.evaluate(()=>{window.mode='deny';window.release(true)});
+    assert.equal(await link(p),plain);
+    await p.evaluate(()=>window.mode='allow');await waitHref(p,prepared);
+});
+test('direct app, delayed card, CSS, gallery picture and mixed descriptors',async t=>{
+    const {page:p,assets}=await fixture(t,{url:origin+solo});await waitHref(p,prepared);
+    await p.evaluate(([src,small,large])=>{
+        document.querySelector('#cards').innerHTML=`
+        <img id="lazy" data-delayed-image="${src}">
+        <a id="bg" style="display:block;height:55px;background-image:url('${src}')"></a>
+        <div id="mixed" style="background-image:url('${src}'),url('${large}')"></div>
+        <picture><source srcset="${small} 116w, ${large} 1920w"><img id="full" src="${large}"></picture>
+        <img id="preview" src="${small}">`;
+    },[art,shot('116x65'),shot('1920x1080')]);
+    await p.waitForFunction(()=>document.querySelector('#bg').style.backgroundImage.includes('akamai'),null,{timeout:3000});
+    assert.equal(await p.locator('#lazy').getAttribute('data-delayed-image'),alt(art));
+    assert.doesNotMatch(await p.locator('#mixed').getAttribute('style'),/akamai/);
+    assert.equal(await p.locator('#preview').getAttribute('src'),alt(shot('116x65')));
+    assert.match(await p.locator('source').getAttribute('srcset'),/akamai.*116w, .*akamai.*1920w/);
+    assert.ok(assets.includes(alt(shot('1920x1080'))));
+    assert.equal(p.url(),origin+solo);
+});
+test('lazy copy failure falls back once and CSS failure preserves original',async t=>{
+    const {page:p,assets}=await fixture(t,{fail:true});await waitHref(p,prepared);
+    await p.evaluate(src=>{
+        document.querySelector('#cards').innerHTML=`<img data-delayed-image="${src}"><div style="height:50px;background-image:url('${src}')"></div>`;
+    },art);
+    await p.evaluate(()=>{const i=document.querySelector('img');i.src=i.dataset.delayedImage;delete i.dataset.delayedImage});
+    await p.waitForFunction(src=>document.querySelector('img').src===src,art,{timeout:2500});
+    await p.waitForTimeout(900);
+    assert.doesNotMatch(await p.locator('#cards div').getAttribute('style'),/akamai/);
+    assert.ok(assets.filter(x=>x===alt(art)).length<=2);
+});
+test('visible stalled asset restores once, offscreen asset and newer site changes untouched',async t=>{
+    const {page:p,assets}=await fixture(t,{hang:true});await waitHref(p,prepared);
+    await p.evaluate(src=>{
+        document.querySelector('#cards').innerHTML=`<img id="visible" width="120" height="60" src="${src}"><img id="changed" width="100" height="50" src="${src}"><img id="far" width="90" height="50" style="position:absolute;top:5000px" src="${src}">`;
+    },art);
+    await p.evaluate(()=>document.querySelector('#changed').src='https://invalid.test/untouched.png');
+    await p.waitForFunction(src=>document.querySelector('#visible').src===src,art,{timeout:10000});
+    assert.equal(await p.locator('#far').getAttribute('src'),alt(art));
+    assert.equal(await p.locator('#changed').getAttribute('src'),'https://invalid.test/untouched.png');
+    assert.equal(assets.filter(x=>x===alt(art)).length,1);
+});
+test('large dynamic rows settle without rewrite loops',async t=>{
+    const {page:p}=await fixture(t);await waitHref(p,prepared);
+    await p.evaluate(src=>{
+        document.querySelector('#cards').innerHTML=`<a href="/app/1808500/"><img data-delayed-image="${src}"></a>`.repeat(1200);
+    },art);
+    assert.equal(await p.locator('#cards a[href*="akamai"] img[data-delayed-image*="akamai"]').count(),1200);
+    await p.evaluate(()=>{
+        window.writes=0;
+        new MutationObserver(records=>window.writes+=records.length).observe(document.querySelector('#cards'),{attributes:true,subtree:true});
+    });
+    await p.waitForTimeout(1000);
+    assert.equal(await p.evaluate(()=>window.writes),0);
+});
+test('pause undoes prepared lazy attributes and cancels CSS work without replacing a loaded cover',async t=>{
+    const {page:p}=await fixture(t,{hang:true});await waitHref(p,prepared);
+    await p.evaluate(async src=>{
+        const cover=new Image();
+        cover.src=src;
+        await cover.decode();
+        document.body.append(cover);
+        document.querySelector('#cards').innerHTML=`<img data-delayed-image="${src}"><div style="height:80px;background-image:url('${src}')"></div>`;
+    },art);
+    assert.equal(await p.locator('body > img').getAttribute('src'),art);
+    assert.equal(await p.locator('#cards img').getAttribute('data-delayed-image'),alt(art));
+    await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
+    assert.equal(await p.locator('#cards img').getAttribute('data-delayed-image'),art);
+    assert.doesNotMatch(await p.locator('#cards div').getAttribute('style'),/akamai/);
+    await p.evaluate(()=>window.mode='allow');await waitHref(p,prepared);
+    assert.equal(await p.locator('#cards img').getAttribute('data-delayed-image'),alt(art));
 });

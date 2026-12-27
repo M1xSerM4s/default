@@ -36,3 +36,14 @@ test('exact media hosts only',()=>{
         image.replace('shared','cdn'),image.replace('steam/apps','users'),image.replace('fastly','akamai')])
         assert.equal(picture(path,false),null);
 });
+import {background} from '../webview/rules.ts';
+test('public seasonal sale and gallery samples',()=>{
+    const path='/app/2373990/Solo_Leveling_ARISE_OVERDRIVE/?snr=1_4_seasonalsale__646';
+    assert.equal(prepare(path),path+'&_cdn=akamai');
+    const bg='https://shared.fastly.steamstatic.com/store_item_assets/steam/clusters/seasonalsales/abee02b9e86b7bfe8b48db81/f2ea79d720e1b9d11b888e8a14ba11cc8c367236/page_bg_english.webp?t=1797545956';
+    assert.equal(background("url( '"+bg+"' )"),bg.replace('fastly','akamai'));
+    for (const bad of ['url('+bg+'),url('+bg+')','url('+bg+'&sig=123)','linear-gradient(red,blue),url('+bg+')','url('+bg.replace('seasonalsales','unknown')+')'])
+        assert.equal(background(bad),null);
+    const alt=image.replace('fastly','akamai');
+    assert.equal(picture(image+' 400w, '+alt+' 800w',true),alt+' 400w, '+alt+' 800w');
+});

@@ -26,7 +26,8 @@ export async function client() {
         SteamUIStore:{get RunningApps(){return state.running;},IsAnyAppRunning:()=>state.any},
         __millennium_plugin_console_binding__:s=>logs.push(JSON.parse(s).message),
         setInterval(fn,ms){ if(ms===500)state.poll=fn; return 1; }, clearInterval(){},
-        addEventListener(){},removeEventListener(){},
+        addEventListener(type,fn){state[type]=fn;},
+        removeEventListener(type){delete state[type];},
         SP_REACT:{useState:v=>[v,()=>{}],useEffect(){}},SP_JSX_FACTORY:{jsx,jsxs:jsx},
         MILLENNIUM_API:{definePlugin:fn=>fn, Field:'field',ToggleField:'toggle'},
         Millennium:{exposeObj(){}},MILLENNIUM_BACKEND_IPC:{postMessage(){}}

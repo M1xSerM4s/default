@@ -37,13 +37,18 @@ export default definePlugin(() => {
     const monitor = gate = new Gate();
     const timer = window.setInterval(() => { void monitor.sample(); }, 500);
     void monitor.sample();
+    // A cached client document keeps its event subscriptions and manual switch.
+    // Require a new stable snapshot after every lifecycle interruption.
+    const invalidate = () => monitor.invalidate();
+    window.addEventListener("pagehide", invalidate);
+    window.addEventListener("pageshow", invalidate);
     const stop = () => {
         clearInterval(timer);
         monitor.stop();
         if (gate === monitor) gate = undefined;
-        window.removeEventListener("pagehide", stop);
+        window.removeEventListener("pagehide", invalidate);
+        window.removeEventListener("pageshow", invalidate);
     };
     dispose = stop;
-    window.addEventListener("pagehide", stop);
     return { title: "Store Akamai", icon: <span>A</span>, content: <Settings/>, onDismount: stop };
 });

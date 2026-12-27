@@ -68,6 +68,8 @@ const akamai = "https://shared.akamai.steamstatic.com";
 function image(raw: string): string | null {
     if (!raw.startsWith(fast + "/")) return null;
     const suffix = raw.slice(fast.length);
+    if (/^\/store_item_assets\/steam\/clusters\/seasonalsales\/[a-f0-9]{24}\/[a-f0-9]{40}\/(?:page_bg|tiled_bg)(?:_mobile)?(?:_alt)?_[a-z]+\.(?:jpg|webp)(?:\?t=\d{1,16})?$/.test(suffix))
+        return akamai + suffix;
     return /^\/store_item_assets\/steam\/(?:apps|bundles|subs|packages)\/[1-9]\d{0,9}\/(?:[a-zA-Z0-9_-]+\/){0,3}[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.(?:jpg|jpeg|png|webp|avif)(?:\?t=\d{1,16})?$/.test(suffix)
         ? akamai + suffix : null;
 }
@@ -79,9 +81,16 @@ export function picture(raw: string, set: boolean): string | null {
     for (const part of raw.split(",")) {
         const m = /^(\S+)(\s+(?:\d+w|\d+(?:\.\d+)?x))?$/.exec(part.trim());
         if (!m) return null;
-        const rewritten = image(m[1]);
+        const rewritten = image(m[1]) ?? (m[1].startsWith(akamai + "/") &&
+            image(fast + m[1].slice(akamai.length)) === m[1] ? m[1] : null);
         if (!rewritten) return null;
         result.push(rewritten + (m[2] ?? ""));
     }
-    return result.join(", ");
+    return raw.includes(fast + "/") ? result.join(", ") : null;
+}
+
+// Accept one CSSOM URL only. Never rewrite the entire style attribute.
+export function background(value: string) {
+    const match = /^url\(\s*(["']?)(https:\/\/[^\s"')]+)\1\s*\)$/.exec(value);
+    return match ? picture(match[2],false) : null;
 }

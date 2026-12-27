@@ -5,7 +5,7 @@ import {client,id,query} from './package.mjs';
 test('STAR: expected metadata, lifecycle and two bundles',()=>{
     const meta=JSON.parse(query('metadata'));
     assert.equal(meta.id,id);
-    assert.equal(meta.version,'0.1.0');
+    assert.equal(meta.version,'0.1.1');
     assert.equal(meta.entry,'backend/main.lua');
     assert.match(query('backend:backend/main.lua'),/ready/);
     for(const key of ['frontend','webkit']) {
@@ -95,4 +95,12 @@ test('invalid lifetime event or subscription cannot grant permission',async()=>{
     c.ctx.SteamClient.GameSessions.RegisterForAppLifetimeNotifications=()=>{n++};
     c.ctx.PLUGIN_LIST[id].default();await c.advance(12);
     assert.equal(c.allowed(),false);assert.equal(n,1);
+});
+test('client cache lifecycle keeps manual pause, subscriptions and restart delay',async()=>{
+    const c=await client();await c.advance(8);c.manual(true);
+    c.pagehide();c.pageshow();assert.equal(c.handlers.size,3);
+    assert.equal(c.status(),'Ручная пауза');
+    c.manual(false);await c.advance(8);assert.equal(c.allowed(),false);
+    await c.step();assert.equal(c.allowed(),true);
+    c.panel.onDismount();assert.equal(c.pagehide,undefined);assert.equal(c.pageshow,undefined);
 });
