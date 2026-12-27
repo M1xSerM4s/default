@@ -45,6 +45,69 @@ internal static class Tray
             using (signal) signal.Set();
     }
 
+    // Message-only window. The sender can request only the fixed home action.
+    // A synchronous, time-limited message cannot leave a queued URL behind.
+    sealed class HomeWindow : NativeWindow, IDisposable
+    {
+        const string Title = "SteamStoreAkamai.Home.020";
+        const int Request = 0x8000 + 123;
+        static readonly IntPtr MessageOnly = new IntPtr(-3);
+        readonly Func<string> home;
+
+        [DllImport("user32", CharSet=CharSet.Unicode)]
+        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32", CharSet=CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr h, int msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
+
+        public HomeWindow(Func<string> action)
+        {
+            home = action;
+            CreateHandle(new CreateParams { Caption=Title, Parent=MessageOnly });
+        }
+        public static void Send()
+        {
+            IntPtr h = FindWindowEx(MessageOnly, IntPtr.Zero, null, Title);
+            if (h != IntPtr.Zero)
+                SendMessageTimeout(h, Request, new IntPtr(Environment.TickCount), IntPtr.Zero, 2, 800, out _);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg != Request) { base.WndProc(ref m); return; }
+            uint elapsed = unchecked((uint)(Environment.TickCount - m.WParam.ToInt64()));
+            if (elapsed <= 300 && !closing)
+                m.Result = home() == MonitorLoop.Sent ? new IntPtr(1) : IntPtr.Zero;
+        }
+        public void Dispose() => DestroyHandle();
+    }
+
+    static string Ask()
+    {
+        using (var form = new Form {
+            Text="Открыть игру или поиск через Akamai", ClientSize=new Size(460,130),
+            StartPosition=FormStartPosition.CenterScreen, FormBorderStyle=FormBorderStyle.FixedDialog,
+            MinimizeBox=false, MaximizeBox=false, AutoScaleMode=AutoScaleMode.Font })
+        {
+            var prompt = new Label { Text="AppID, ссылка на каталог Steam или название игры", AutoSize=true, Left=16, Top=16 };
+            var input = new TextBox { Left=16, Top=41, Width=428, MaxLength=2048 };
+            var open = new Button { Text="Открыть", Left=238, Top=84, Width=98, Height=30 };
+            var cancel = new Button { Text="Отмена", Left=346, Top=84, Width=98, Height=30, DialogResult=DialogResult.Cancel };
+            string target = null;
+            open.Click += (s,e) => {
+                target = Store.FromInput(input.Text);
+                if (target == null)
+                {
+                    MessageBox.Show(form,"Укажите номер игры, название или публичную ссылку магазина без лишних параметров.","Проверьте ввод");
+                    return;
+                }
+                form.DialogResult = DialogResult.OK;
+            };
+            form.Controls.AddRange(new Control[]{input,prompt,open,cancel});
+            form.AcceptButton = open;
+            form.CancelButton = cancel;
+            return form.ShowDialog() == DialogResult.OK ? target : null;
+        }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -52,6 +115,7 @@ internal static class Tray
         {
             if (args.Length == 1 && args[0] == "--status") Report();
             else if (args.Length == 1 && args[0] == "--exit") RequestExit();
+            else if (args.Length == 1 && args[0] == "--home") HomeWindow.Send();
             return;
         }
         bool first;
@@ -62,6 +126,7 @@ internal static class Tray
             MonitorLoop loop;
             try { loop = new MonitorLoop(new WindowsSystem()); }
             catch (Exception) { MessageBox.Show("Проверьте games.txt и повторите запуск.", "Steam Store Akamai"); return; }
+            using (var home = new HomeWindow(loop.Home))
             using (var exit = new EventWaitHandle(false, EventResetMode.AutoReset, Name+"Exit"))
             using (var file = MemoryMappedFile.CreateNew(Name+"Status",512))
             using (var view = file.CreateViewAccessor())
@@ -71,6 +136,17 @@ internal static class Tray
             {
                 var label = new ToolStripMenuItem { Enabled = false };
                 menu.Items.Add(label);
+                Action<string> feedback = result => {
+                    if (result != MonitorLoop.Sent)
+                        icon.ShowBalloonTip(2500, "Переход не выполнен", result, ToolTipIcon.Info);
+                };
+                menu.Items.Add("Открыть магазин через Akamai", null, (s,e) => feedback(loop.Home()));
+                menu.Items.Add("Открыть скидки", null, (s,e) => feedback(loop.Direct(Store.Specials)));
+                menu.Items.Add("Открыть игру или поиск…", null, (s,e) => {
+                    string target = Ask();
+                    if (!closing && target != null) feedback(loop.Direct(target));
+                });
+                menu.Items.Add(new ToolStripSeparator());
                 var pause = new ToolStripMenuItem("Ручная пауза") { CheckOnClick = true };
                 menu.Items.Add(pause);
                 Action shutdown = () => { closing = true; loop.Pause(true); Application.ExitThread(); };

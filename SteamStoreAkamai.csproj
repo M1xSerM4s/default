@@ -3,7 +3,7 @@
     <TargetFramework>net46</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
     <OutputType>WinExe</OutputType>
-    <Version>0.1.2</Version>
+    <Version>0.2.0</Version>
     <LangVersion>10</LangVersion>
     <DebugType>none</DebugType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>

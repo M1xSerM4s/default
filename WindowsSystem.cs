@@ -129,6 +129,25 @@ internal sealed class WindowsSystem : ISystem
         return value != 0;
     }
 
+    [DllImport("user32")] static extern IntPtr OpenInputDesktop(int flags, bool inherit, int access);
+    [DllImport("user32")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32", CharSet=CharSet.Unicode)]
+    static extern bool GetUserObjectInformation(IntPtr h, int index, StringBuilder value, int bytes, out int needed);
+
+    static bool Interactive()
+    {
+        IntPtr desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == IntPtr.Zero) return false;
+        try
+        {
+            var name = new StringBuilder(256);
+            return GetUserObjectInformation(desktop, 2, name, 512, out _) &&
+                name.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase) &&
+                GetForegroundWindow() != IntPtr.Zero;
+        }
+        finally { CloseDesktop(desktop); }
+    }
+
     public string BlockReason()
     {
         using (var root = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
@@ -136,6 +155,7 @@ internal sealed class WindowsSystem : ISystem
             if (root == null) return "Ожидание Steam";
             using (var active = root.OpenSubKey("ActiveProcess"))
                 steamPid = (int)(active?.GetValue("pid") ?? 0);
+            if (!Interactive()) return "Пауза — рабочий стол недоступен";
             bool processGame = ProcessGame();
             Entry steam;
             if (steamPid <= 0 || !processes.TryGetValue(steamPid, out steam) ||
@@ -258,7 +278,8 @@ internal sealed class WindowsSystem : ISystem
     public void Open(IntPtr window, string target)
     {
         var start = new ProcessStartInfo(steamPath, "\"" + target + "\"") { UseShellExecute = false };
-        if (GetForegroundWindow() != window) throw new InvalidOperationException();
+        if (!Interactive() || !ImagePath(steamPid).Equals(steamPath, StringComparison.OrdinalIgnoreCase) ||
+            (window != IntPtr.Zero && GetForegroundWindow() != window)) throw new InvalidOperationException();
         using (Process p = Process.Start(start)) { }
     }
 }

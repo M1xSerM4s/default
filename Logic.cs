@@ -5,51 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
-internal static class Store
-{
-    const string Prefix = "https://store.steampowered.com/app/";
-    public static string Rewrite(string url, out uint id)
-    {
-        id = 0;
-        if (url == null || url.Length > 8192 || !url.StartsWith(Prefix, StringComparison.Ordinal)
-            || Regex.IsMatch(url, @"[\s\p{C}""\\<>]|%(?![0-9a-fA-F]{2})|%(?:00|0[aAdD]|22|5[cC])"))
-            return null;
-        int slash = url.IndexOf('/', Prefix.Length);
-        if (slash < 0) return null;
-        string number = url.Substring(Prefix.Length, slash - Prefix.Length);
-        if (!Regex.IsMatch(number, "^[0-9]+$") || !uint.TryParse(number, out id) || id == 0)
-            return null;
-
-        int hash = url.IndexOf('#');
-        string fragment = hash < 0 ? "" : url.Substring(hash);
-        string body = hash < 0 ? url : url.Substring(0, hash);
-        int q = body.IndexOf('?');
-        string path = q < 0 ? body : body.Substring(0, q);
-        foreach (string segment in path.Substring(slash).Split('/'))
-        {
-            string decoded = Uri.UnescapeDataString(segment);
-            if (decoded == "." || decoded == ".." || decoded.IndexOfAny(new[]{'/', '\\', '%'}) >= 0)
-                return null;
-        }
-        var parts = new List<string>();
-        bool found = false;
-        if (q >= 0 && q + 1 < body.Length)
-        {
-            foreach (string part in body.Substring(q + 1).Split('&'))
-            {
-                string key = Uri.UnescapeDataString(part.Split('=')[0]);
-                if (key != "_cdn") parts.Add(part);
-                else if (!found)
-                {
-                    parts.Add("_cdn=akamai");
-                    found = true;
-                }
-            }
-        }
-        if (!found) parts.Add("_cdn=akamai");
-        return path + "?" + string.Join("&", parts) + fragment;
-    }
-}
 
 internal static class Games
 {
@@ -74,11 +29,17 @@ internal interface ISystem
 internal sealed class MonitorLoop
 {
     readonly ISystem system;
-    uint handled;
+    // Only two opaque, per-process visit identifiers survive a scan.
+    readonly System.Security.Cryptography.HMACSHA256 visits = new System.Security.Cryptography.HMACSHA256();
+    string Visit(string key) => key == null ? null :
+        Convert.ToBase64String(visits.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key)));
+    string handled;
+    readonly object operation = new object();
+    long lastDispatch = -10000;
     long? awaySince;
-    uint awayId;
+    string awayId;
     readonly Schedule schedule = new Schedule();
-    string lastStatus = "Ожидание страницы игры";
+    string lastStatus = "Ожидание страницы каталога";
     CancellationTokenSource active;
     Task<Page> pending;
 
@@ -124,13 +85,13 @@ internal sealed class MonitorLoop
         }
     }
 
-    bool SameVisit(string url, uint id)
+    bool SameVisit(string url, string id)
     {
-        if (handled == 0) return false;
+        if (handled == null) return false;
         if (id == handled) { awaySince = null; return true; }
         // Only a confirmed Steam page counts as leaving. Ignore redirects and blank frames.
-        if (!url.StartsWith("https://store.steampowered.com/", StringComparison.Ordinal) &&
-            !url.StartsWith("https://steamcommunity.com/", StringComparison.Ordinal))
+        // A login, age gate or unsupported redirect must not re-arm navigation.
+        if (id == null && !url.StartsWith("https://steamcommunity.com/", StringComparison.Ordinal))
         {
             awaySince = null;
             return false;
@@ -142,7 +103,7 @@ internal sealed class MonitorLoop
             schedule.ConfirmLater(system.Now);
         }
         if (system.Now - awaySince.Value < 900) return true;
-        handled = 0;
+        handled = null;
         awaySince = null;
         return false;
     }
@@ -165,7 +126,61 @@ internal sealed class MonitorLoop
         if (system.Now - quietSince.Value < 4000) return "Ожидание 4 с после проверки";
         return paused || revision != version ? "Ручная пауза" : null;
     }
-    public string Tick() => lastStatus = Poll();
+    public string Tick()
+    {
+        lock (operation) return lastStatus = Poll();
+    }
+
+    public const string Sent = "Запрос Akamai отправлен";
+    public string Home() => Direct(Store.Home);
+
+    // A click is never enqueued behind a slow UIA read. All navigation uses
+    // the same game monitor and dispatch lock, including --home.
+    public string Direct(string url)
+    {
+        int version = revision;
+        if (paused) return "Ручная пауза";
+        if (!Monitor.TryEnter(operation, 60)) return "Занято — повторите запрос";
+        try
+        {
+            if (version != checkedRevision || version != revision || paused) return "Пауза — ожидание проверки";
+            string target = Store.Rewrite(url, out var key);
+            if (target == null) return "Недопустимый адрес";
+            string id = Visit(key);
+            if (system.Now - lastDispatch < 1200 || (schedule.Silent(system.Now) && handled == id))
+                return "Запрос уже отправлен";
+            if (pending != null) return "Ожидание завершения UIA";
+            string stop = Check(version);
+            if (stop != null) return Suspend(stop);
+            return Dispatch(version, IntPtr.Zero, id, target);
+        }
+        catch (Exception)
+        {
+            quietSince = null;
+            return Suspend("Пауза — ошибка проверки или запуска");
+        }
+        finally { Monitor.Exit(operation); }
+    }
+
+    string Dispatch(int version, IntPtr window, string id, string target)
+    {
+        string stop = Check(version);
+        if (stop != null) return Suspend(stop);
+        lock (sync)
+        {
+            if (paused || revision != version) return "Ручная пауза";
+            if (window != IntPtr.Zero && system.MainWindow() != window) return "Смена окна";
+            handled = id;
+            awaySince = null;
+            try { system.Open(window, "steam://openurl/" + target); }
+            finally
+            {
+                lastDispatch = system.Now;
+                schedule.Dispatched(lastDispatch);
+            }
+        }
+        return Sent;
+    }
 
     string Poll()
     {
@@ -193,10 +208,10 @@ internal sealed class MonitorLoop
             Page page = Read(window, version);
             string url = page.Url;
             if (url == null) { awaySince = null; return page.Status; }
-            uint id;
-            string target = Store.Rewrite(url, out id);
+            string target = Store.Rewrite(url, out var key);
+            string id = Visit(key);
             if (SameVisit(url, id)) return id == handled ? "Страница уже проверена" : "Смена страницы";
-            if (target == null) return "Ожидание страницы игры";
+            if (target == null) return "Ожидание страницы каталога";
             if (target == url) { handled = id; return "Akamai уже указан"; }
             stop = Check(version);
             if (stop != null) return Suspend(stop);
@@ -208,17 +223,7 @@ internal sealed class MonitorLoop
                 schedule.ConfirmLater(system.Now);
                 return "Окно или страница изменились";
             }
-            stop = Check(version);
-            if (stop != null) return Suspend(stop);
-            lock (sync)
-            {
-                if (paused || revision != version) return "Ручная пауза";
-                if (system.MainWindow() != window) return "Смена окна";
-                handled = id;
-                try { system.Open(window, "steam://openurl/" + target); }
-                finally { schedule.Dispatched(system.Now); }
-            }
-            return "Запрос Akamai отправлен";
+            return Dispatch(version, window, id, target);
         }
         catch (Exception)
         {
