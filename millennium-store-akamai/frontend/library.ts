@@ -1,5 +1,7 @@
 import {hostNote,type CDN} from "../cdn";
-import { covers,popup } from "../stats";
+import type {journal} from "./journal";
+import {coverSelector,isCover} from "../webview/covers";
+import { covers,popup,metrics } from "../stats";
 import { Router } from "millennium";
 import { shortcut } from "../shortcut";
 import { picture } from "../webview/rules";
@@ -49,11 +51,34 @@ function visible(el:HTMLElement,wrapper:boolean) {
     return typeof el.checkVisibility!=="function" || el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
 }
 
-export function library(permitted:()=>boolean,choice:()=>CDN) {
+export function library(permitted:()=>boolean,choice:()=>CDN,log:ReturnType<typeof journal>) {
     let root:HTMLElement | undefined, win:Desktop | undefined;
     let observer:MutationObserver | undefined, viewport:IntersectionObserver | undefined;
     let badge:ReturnType<typeof popup> | undefined, total=0, restored=0, nextScan=0;
     let lastSeen:number | undefined, lastState="нет подтверждения";
+    let marker={};
+    function eligible(img:HTMLImageElement) {
+        if(!win || !root?.contains(img) || !isCover(img) || !visible(img,false))return false;
+        const b=img.getBoundingClientRect();
+        if(b.width<=0 || b.height<=0 || b.right<=0 || b.bottom<=0 || b.top>=win.innerHeight || b.left>=win.innerWidth)return false;
+        const x=(Math.max(0,b.left)+Math.min(win.innerWidth,b.right))/2;
+        const y=(Math.max(0,b.top)+Math.min(win.innerHeight,b.bottom))/2;
+        return win.document.elementFromPoint(x,y)===img;
+    }
+    function snapshot(){
+        const token=log.ticket();
+        if(token===undefined || !root || !valid())return;
+        const c=metrics();
+        for(const img of root.querySelectorAll<HTMLImageElement>(coverSelector)){
+            if(!eligible(img))continue;
+            c[!img.complete?"waitStatic":img.naturalWidth?"okStatic":"errStatic"]++;
+        }
+        if(valid())log.record(token,marker,choice(),9,c);
+    }
+    function action(img:HTMLImageElement,edit:object,restore:boolean){
+        const token=log.ticket();
+        if(token!==undefined && eligible(img))log.libraryAction(token,marker,choice(),edit,restore);
+    }
     function status() {
         return {lastSeen,lastState,total,restored};
     }
@@ -102,7 +127,10 @@ export function library(permitted:()=>boolean,choice:()=>CDN) {
     function error(e:Event) {
         if (!valid() || !(e.target instanceof win!.HTMLImageElement)) return;
         const old=edits.get(e.target);
-        if (old && e.target.getAttribute("src")===old.after) {e.target.src=old.before;restored++;}
+        if (old && e.target.getAttribute("src")===old.after) {
+            action(e.target,old,true);
+            e.target.src=old.before;restored++;
+        }
     }
     function scan(node:Element) {
         function watch(el:Element) {
@@ -120,7 +148,7 @@ export function library(permitted:()=>boolean,choice:()=>CDN) {
     function tick() {
         try {
             if (!permitted()) { stop(); return; }
-            if (win && valid()) { lastSeen=Date.now(); badge?.update([covers(total,restored)],detail()); return; }
+            if (win && valid()) { snapshot();lastSeen=Date.now(); badge?.update([covers(total,restored)],detail()); return; }
             const target=focused();
             if (!target) return;
             const {w,wrapper}=target;
@@ -133,10 +161,12 @@ export function library(permitted:()=>boolean,choice:()=>CDN) {
             }
             const container=containers[0];
             nextScan=0;
+            marker={};
+            const active=marker;
             win=w;
             root=container;
             viewport=new w.IntersectionObserver(entries=>{
-                if (!valid()) return;
+                if (marker!==active || !valid()) return;
                 for (const e of entries) {
                     const img=e.target as HTMLImageElement;
                     if (!e.isIntersecting || !e.intersectionRect.width || !e.intersectionRect.height ||
@@ -146,14 +176,16 @@ export function library(permitted:()=>boolean,choice:()=>CDN) {
                     const before=img.getAttribute("src")!;
                     const after=picture(before,false,false,choice());
                     if (!after) continue;
-                    edits.set(img,{before,after,mode:choice()});
+                    const edit={before,after,mode:choice()};
+                    edits.set(img,edit);
+                    action(img,edit,false);
                     img.src=after;
                     total++;
                     viewport?.unobserve(img);
                 }
             });
             observer=new w.MutationObserver(records=>{
-                if (!valid()) return;
+                if (marker!==active || !valid()) return;
                 for (const record of records) {
                     if (record.type==="attributes" && record.target instanceof w.HTMLImageElement) {
                         viewport?.unobserve(record.target);
@@ -177,6 +209,7 @@ export function library(permitted:()=>boolean,choice:()=>CDN) {
             root.addEventListener("error",error,true);
             observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:["src"]});
             scan(root);
+            snapshot();
             lastState="распознана";
             lastSeen=Date.now();
         } catch { stop(); }

@@ -42,7 +42,8 @@ async function fixture(t,config){
     manager(c);
     const m=c.ctx.MainWindowBrowserManager;
     const sent=[],copied=[];
-    c.ctx.navigator={clipboard:{writeText:async text=>copied.push(text)}};
+    c.ctx.navigator={clipboard:{writeText:async()=>assert.fail("hidden context")}};
+    const popup={navigator:{clipboard:{writeText:async text=>copied.push(text)}}};
     let seq=0;
     c.ctx.MILLENNIUM_API.MillenniumChromeDevToolsProtocol=class{
         async send(method,args){
@@ -53,14 +54,14 @@ async function fixture(t,config){
                 if(!args.objectId)return {result:{type:'function',objectId:'handle'}};
                 sent.push(args.arguments[3].value);
                 if(late)await new Promise(r=>late=r);
-                const v=metrics();v.images=++seq;v.okStatic=seq;v.restored=seq;
+                const v=metrics();v.images=++seq;v.okStatic=v.loaded=v.aka=seq;v.restored=seq;
                 return {result:{value:[0,...Object.values(v)]}};
             }
         }
     };
     const get=(type,label)=>find(c.settings(),type,label);
     const click=label=>{const b=get('button',label);assert.ok(b&&!b.disabled,label);b.onClick();};
-    const preview={value:''};
+    const preview={value:'',isConnected:true,ownerDocument:{hasFocus:()=>true,defaultView:popup}};
     const show=()=>{click('Остановить для просмотра');get('textarea').ref(preview);click('Показать отчёт');return preview.value;};
     t.after(()=>{c.panel.onDismount();assert.deepEqual(c.logs,[]);});
     await c.advance(9);
@@ -90,16 +91,16 @@ test('STAR requires live login state, matching App and unlocked owner, not fixed
     app.BHasCurrentUser=()=>false;assert.ok(disabled());app.BHasCurrentUser=()=>true;
     assert.equal(disabled(),false);
     await c.advance(5);click('Начать сбор');await c.advance(3);
-    const text=show();assert.equal(text.split('\n').length,4);
-    assert.match(text,/DELTA 1 0 0 1 0 0 0 1/);
-    assert.doesNotMatch(text,/76561|synthetic|http|secret|appid|@|\//);
+    const text=show();assert.equal(text.split('\n').length,3);
+    assert.match(text,/снимок=10\/0\/0 .*замены=2 .*возвраты=2/);
+    assert.doesNotMatch(text,/76561|synthetic|http|secret|appid|@|:\/\//);
     click('Копировать отчёт');assert.deepEqual(copied,[text]);
     click('Стереть');assert.ok(get('button','Начать сбор'));
 });
 for(const reason of ['logout','same account again','A to B','locked','missing owner','game','manual','expiry','unload']){
     test('STAR wipes preview and denies stale copy · '+reason,async t=>{
         const {c,click,show,login,get,app,switchTo,preview,copied,auth}=await fixture(t);
-        login('synthetic',5);click('Начать сбор');await c.advance(3);assert.match(show(),/DELTA/);
+        login('synthetic',5);click('Начать сбор');await c.advance(3);assert.match(show(),/снимок=/);
         const copy=get('button','Копировать отчёт').onClick;
         if(reason==='logout')login('',0);
         if(reason==='same account again')login('synthetic',5);
@@ -121,13 +122,13 @@ test('STAR rejects pending results before consent and across re-login and privat
     for(const url of ['https://steamcommunity.com/id/synthetic/','https://store.steampowered.com/wishlist/','https://steamcommunity.com/workshop/','https://store.steampowered.com/?token=secret']){
         m.m_URL=url;await c.advance(3);
     }
-    assert.equal(show().split('\n').length,2);
+    const text=show();assert.equal(text.split('\n').length,3);assert.match(text,/Магазин .*замены=0/);
 });
 test('STAR caps at 120 and stops',async t=>{
     const {c,click,login,get}=await fixture(t);
     login('synthetic',5);click('Начать сбор');await c.advance(130);
     const area={value:''};get('textarea').ref(area);click('Показать отчёт');
-    assert.equal(area.value.split('\n').length,122);
+    assert.equal(area.value.split('\n').length,3);assert.match(area.value,/замены=119 /);assert.match(c.summary(),/120/);
 });
 import {median,verdict} from '../frontend/compare.ts';
 test('median, either winner, small gap, outliers, insufficient samples',()=>{
@@ -145,19 +146,29 @@ for(const kind of ['akamai','fastly','errors','mismatch','oversize','unreliable'
         c.ctx.fetch=async (url,opts)=>{
             calls.push({url,opts});
             if(kind==='errors'||kind==='unreliable'&&url.includes('akamai')&&calls.length<3)throw Error('private');
+            const video=url.endsWith('.webm');
+            if(video){
+                if(kind==='oversize'||kind==='mismatch')throw Error();
+                const bytes=new Uint8Array(131072);bytes.set([26,69,223,163]);
+                c.now+=url.includes(kind)?15:35;
+                return new Response(bytes,{status:206,headers:{'content-type':'video/webm'}});
+            }
             const jpeg=new Uint8Array(kind==='oversize'?65537:kind==='mismatch'&&url.includes('akamai')?510:512);
             jpeg.set([255,216]);jpeg.set([255,217],jpeg.length-2);
             const stream=new ReadableStream({start(ctrl){
                 ctrl.enqueue(jpeg.slice(0,5));ctrl.enqueue(jpeg.slice(5));ctrl.close();
             }});
-            c.now+=url.includes(kind==='unreliable'?'akamai':kind)?35:85;
+            c.now+=url.includes(kind==='unreliable'?'akamai':kind)?10:35;
             return new Response(stream,{headers:{'content-type':'image/jpeg'}});
         };
         await c.step();assert.equal(calls.length,0);
-        click('Сравнить CDN');await flush();assert.equal(calls.length,10);
+        click('Сравнить CDN');await flush();assert.equal(calls.length,32);
         for(let i=0;i<calls.length;i++){
             const {url,opts}=calls[i];
-            assert.match(url,/^https:\/\/shared\.(akamai|fastly)\.steamstatic\.com\/store_item_assets\/steam\/apps\/[0-9]+\/(?:[a-f0-9]{40}\/)?header.jpg$/);
+            if(url.endsWith('.webm')){
+                assert.match(url,/^https:\/\/shared\.(akamai|fastly)\.steamstatic\.com\/store_item_assets\/steam\/apps\/2373990\/extras\/[a-f0-9]{32}\.webm$/);
+                assert.equal(opts.headers.Range,'bytes=0-131071');
+            }else assert.match(url,/^https:\/\/shared\.(akamai|fastly)\.steamstatic\.com\/store_item_assets\/steam\/apps\/[0-9]+\/(?:[a-f0-9]{40}\/)?header.jpg$/);
             assert.equal(opts.credentials,'omit');assert.equal(opts.redirect,'error');
             assert.equal(opts.mode,'cors');assert.equal(opts.referrerPolicy,'no-referrer');assert.equal(opts.cache,'no-store');
             if(i%2)assert.equal(new URL(url).pathname,new URL(calls[i-1].url).pathname);
@@ -173,7 +184,7 @@ for(const reason of ['cancel','game','login','manual','unload']){
         let signal,finish,n=0;
         c.ctx.fetch=(_url,opts)=>{n++;signal=opts.signal;return new Promise(r=>finish=r);};
         const start=get('button','Сравнить CDN').onClick;start();start();assert.equal(n,1);
-        if(reason==='cancel')get('button','Отменить · 0/10').onClick();
+        if(reason==='cancel')get('button','Отменить · 0/32').onClick();
         if(reason==='game')c.emit('life',{nInstanceID:7,bRunning:true});
         if(reason==='manual')c.manual(true);
         if(reason==='login')login('synthetic',5);
@@ -196,7 +207,7 @@ test('statistics map every counter to its correct row and use dashes when unavai
 });
 test('STAR display values in settings follow each sample including stale status',async t=>{
     const {c}=await fixture(t);
-    const rows=()=>c.settings()[6].props.children[0][1].props.children[1].props.children[1].props.children;
+    const rows=()=>c.settings()[7].props.children[0][1].props.children[1].props.children[1].props.children;
     function value(i){return rows()[i].props.children[0].props.children[0].props.children;}
     assert.equal(value(0),2);
     await c.advance(3);assert.equal(value(0),5);
@@ -214,3 +225,99 @@ test('STAR reports only allowed fault codes, never exception messages',async t=>
     assert.match(report,/akamai T2/);
     assert.doesNotMatch(report,/private|exception|http|127\.0|app/);
 });
+test('STAR report requires preview and rejects tampering, no focus and empty runs',async t=>{
+    const {c,get,click,login,preview,copied}=await fixture(t);
+    login('sample',5);click('Начать сбор');click('Остановить для просмотра');
+    const button=()=>get('button','Копировать отчёт');
+    get('textarea').ref(preview);assert.ok(button().disabled);click('Показать отчёт');
+    assert.ok(button().disabled);button().onClick();assert.deepEqual(copied,[]);
+    click('Стереть');click('Начать сбор');await c.step();click('Остановить для просмотра');
+    get('textarea').ref(preview);assert.ok(button().disabled);click('Показать отчёт');
+    assert.equal(button().disabled,false);
+    const stale=button().onClick;
+    const original=preview.value;preview.value+='secret';stale();assert.deepEqual(copied,[]);
+    preview.value=original;preview.ownerDocument.hasFocus=()=>false;
+    stale();assert.deepEqual(copied,[]);
+    preview.ownerDocument.hasFocus=()=>true;
+    click('Стереть');click('Начать сбор');await c.step();click('Остановить для просмотра');
+    get('textarea').ref(preview);click('Показать отчёт');stale();assert.deepEqual(copied,[]);
+});
+for(const reason of ['erase','login','pause','expiry','repeat','unload']){
+    test('STAR late clipboard acknowledgement cannot revive state · '+reason,async t=>{
+        const {c,login,click,preview,show}=await fixture(t);
+        login('sample',5);click('Начать сбор');await c.step();show();
+        let finish;
+        preview.ownerDocument.defaultView.navigator.clipboard.writeText=()=>new Promise(r=>finish=r);
+        click('Копировать отчёт');assert.match(c.summary(),/Копирование…/);
+        if(reason==='erase')click('Стереть');
+        if(reason==='login')login('sample',5);
+        if(reason==='pause')c.manual(true);
+        if(reason==='expiry')c.now+=600001;
+        if(reason==='repeat'){click('Стереть');click('Начать сбор');await c.step();}
+        if(reason==='unload')c.panel.onDismount();
+        finish();await flush();assert.equal(preview.value,'');
+        assert.doesNotMatch(c.summary(),/Отчёт скопирован|Копирование…/);
+    });
+}
+test('STAR mismatched sections, private markers and invalid numbers are not exported',async t=>{
+    const {c,login,click,show}=await fixture(t);
+    const proto=c.ctx.MILLENNIUM_API.MillenniumChromeDevToolsProtocol.prototype,send=proto.send;
+    let bad;
+    proto.send=async function(method,args){
+        const value=await send(method,args);
+        if(args.objectId)bad(value.result.value);
+        return value;
+    };
+    login('sample',5);click('Начать сбор');
+    for(const mutate of [v=>v[0]=7,v=>v[4]='secret',v=>v[4]=-1,v=>v[4]=76561198000000000,
+        v=>v[4]=Infinity,v=>v[1]=0,v=>v[12]=50,v=>delete v[5],v=>v.push('hidden')]){
+        bad=mutate;await c.step();
+    }
+    const out=show();assert.match(out,/Нет подтверждённых данных/);
+    assert.doesNotMatch(out,/secret|hidden|Магазин|желаемого/);
+});
+for(const kind of ['disagree','timeout','short','bad-range','wrong-mime','not-ebml','full-response','hidden-range','cancel-video']){
+    test('STAR video fragment and separate image results · '+kind,async t=>{
+        const {c,login,get,click}=await fixture(t);
+        login('test',5);
+        let active=0,video=0,n=0,signal;
+        const abortTimer=c.ctx.setTimeout;
+        if(kind==='timeout')c.ctx.setTimeout=(fn,ms)=>abortTimer(fn,ms===2000?5:ms);
+        c.ctx.fetch=async(url,opts)=>{
+            assert.equal(++active,1);
+            n++;
+            try{
+                const clip=url.endsWith('.webm');
+                if(clip)video++;
+                const fast=url.includes('.fastly.');
+                c.now+=fast===clip?5:32;
+                if(!clip){
+                    const body=new Uint8Array(300);body.set([255,216]);body.set([255,217],298);
+                    return new Response(body,{headers:{'content-type':'image/jpeg'}});
+                }
+                signal=opts.signal;
+                if(kind==='timeout'||kind==='cancel-video')return await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error())));
+                const data=new Uint8Array(kind==='short'?9597:131072);
+                if(kind!=='not-ebml')data.set([26,69,223,163]);
+                const headers={'content-type':kind==='wrong-mime'?'text/plain':'video/webm'};
+                if(kind!=='hidden-range')headers['content-range']=kind==='bad-range'?'bytes 2-131073/300000':'bytes 0-131071/300000';
+                return new Response(new ReadableStream({start(ctrl){ctrl.enqueue(data.slice(0,1));ctrl.enqueue(data.slice(1));ctrl.close();}}),
+                    {status:kind==='full-response'?200:206,headers});
+            }finally{active--;}
+        };
+        click('Сравнить CDN');await flush();
+        if(kind==='cancel-video'){
+            click('Отменить · 4/32');await flush();assert.equal(n,5);assert.ok(signal.aborted);return;
+        }
+        if(kind==='timeout')await new Promise(r=>setTimeout(r,160));
+        assert.equal(n,32);assert.equal(video,8);assert.equal(active,0);
+        assert.match(c.summary(),/Рекомендация · Akamai/);
+        if(['disagree','hidden-range'].includes(kind)){
+            assert.match(c.summary(),/Рекомендация · Fastly/);assert.match(c.summary(),/Результаты расходятся/);
+        }else{
+            assert.match(c.summary(),/Недостаточно данных для общего вывода/);
+            assert.match(c.summary(),kind==='timeout'?/таймаутов 4/:/ошибок 4/);
+        }
+        assert.equal(get('select').value,'akamai');
+    });
+}

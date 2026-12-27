@@ -1,6 +1,6 @@
 import {hostNote,validCDN,type CDN} from "../cdn";
 import { shortcut } from "../shortcut";
-import { Surface } from "./surfaces";
+import { Surface,sections,thumbnail,rescueRoute } from "./surfaces";
 import { current } from "./startup";
 import { priorities } from "./priority";
 import { rescue } from "./rescue";
@@ -14,8 +14,8 @@ import {groups,labels,metrics,popup,akamaiNote} from "../stats";
 const graphics = "img,picture > source,[style*='background' i],[style*='--bg-image']";
 const protectedSelector="#agecheck_form,#age_gate,form[action*='/agecheck/'],form[action*='/checkout/'],input[type='password'],#agecheck_wrap,#app_agegate";
 type Edit = { before: string; after: string };
-const sections:Record<Surface,number>={store:0,catalog:1,workshop:2,community:3,market:4,profile:5,news:6,wishlist:7,guides:8};
-const key=Symbol.for("com.m1xserm4s.storeakamai.graphics.v4");
+
+const key=Symbol.for("com.m1xserm4s.storeakamai.graphics.v41");
 
 // Only the client holds the remote object handle. This world has no SDK,
 // message listeners or page-callable bridge. Reuse the document on BFCache.
@@ -63,7 +63,7 @@ function create() {
         states.set(img,state);
         counts[state]++;
         const src=img.currentSrc || img.getAttribute("src") || "";
-        const host=picture(src,false,area==="market","fastly")?"aka":picture(src,false,area==="market","akamai")?"fast":null;
+        const host=img.closest(".avatar,.playerAvatar,[data-avatar]")?null:picture(src,false,area==="market","fastly")?"aka":picture(src,false,area==="market","akamai")?"fast":null;
         if(host && !initialHost.has(img))initialHost.set(img,host==="aka"?"initialA":"initialF");
         const original=initialHost.get(img);
         if(original)counts[original]++;
@@ -257,7 +257,7 @@ function create() {
             attributeFilter:restricted?["src","srcset","type","action","id"]: [...(area==="store" ? ["href"] : []),...attributes,"style","target","download","onclick","data-method","role","id","action","type"]});
     }
 
-    return function renew(expected:string,sent:number,auto:boolean,choice:CDN="akamai") {
+    return function renew(expected:string,sent:number,auto:boolean,choice:CDN="akamai",observe=false) {
         if(!validCDN(choice))return 3;
         const now=Date.now();
         if(sent<wall) return 1;
@@ -295,7 +295,23 @@ function create() {
             if(badge && !badge.el.isConnected) clearBadge();
             if(badge) badge.update(groups(counts,section(),mode),detail());
             if (auto && !shown && !badge) {shown=true;showBadge(true);}
-            return [sections[next],...Object.values(counts)];
+            const reply=[sections[next],...Object.values(counts)];
+            // A transient snapshot only for an authorised preview heartbeat.
+            // Reuse the existing thumbnail policy. No URL leaves this world.
+            if(observe===true && preview()){
+                const ugc=[0,0,0];
+                if(rescueRoute(location)){
+                    const selector='img[src^="https://images.steamusercontent.com/ugc/"],img[src^="https://images.akamai.steamusercontent.com/ugc/"]';
+                    for(const img of document.querySelectorAll<HTMLImageElement>(selector)){
+                        if(img.hasAttribute("srcset") || img.closest(privateArea+",picture,.avatar,.playerAvatar,[data-avatar]"))continue;
+                        const src=img.getAttribute("src")!.replace("https://images.akamai.","https://images.");
+                        if(thumbnail(src))ugc[!img.complete?1:img.naturalWidth?0:2]++;
+                    }
+                }
+                if(!allowed())return 1;
+                reply.push(...ugc);
+            }
+            return reply;
         } catch {reset();return 3;}
     };
 }

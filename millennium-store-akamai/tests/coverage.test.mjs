@@ -146,10 +146,11 @@ async function desktop(t) {
         window.name="SP Desktop_uid0";
         const handler=fn=>({unregister(){}});
         const view=window.view={BrowserWindow:window,LocationPathName:'/browser',BIsOverlayPath:()=>false};
-        window.SteamClient={GameSessions:{RegisterForAppLifetimeNotifications:fn=>{window.life=fn;return handler(fn)}},
+        window.App={LoginState:5,BHasCurrentUser:()=>true,GetCurrentUser:()=>({strSteamID:"76561"+"2".repeat(12)})};
+        window.SteamClient={User:{RegisterForLoginStateChange:fn=>{window.syntheticLogin=fn;return handler(fn)}},GameSessions:{RegisterForAppLifetimeNotifications:fn=>{window.life=fn;return handler(fn)}},
             Apps:{GetActiveGameActions:async()=>[],RegisterForGameActionStart:handler,RegisterForGameActionEnd:handler}};
         window.appStore={m_bIsInitialized:true};
-        window.SteamUIStore={RunningApps:[],IsAnyAppRunning:()=>false,GetFocusedWindowInstance:()=>view};
+        window.SteamUIStore={GetShowingLockScreen:()=>false,RunningApps:[],IsAnyAppRunning:()=>false,GetFocusedWindowInstance:()=>view};
         window.__millennium_plugin_console_binding__=()=>{};
         const jsx=(type,props)=>({type,props});
         window.SP_REACT={useState:v=>[v,()=>{}],useEffect(){}};
@@ -249,4 +250,81 @@ test('library failure restored only once and live panel reflects both actions',a
     await p.waitForTimeout(650);
     assert.equal(await p.evaluate(()=>document.images[0].src),img);
     assert.match(await p.locator('aside').innerText(),/Замены обложек\s*1\s*Возвраты обложек\s*1/);
+});
+test('STAR visible library aggregates and real clipboard in a separate focused Chromium window',async t=>{
+    const p=await desktop(t);
+    await p.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:'https://steamloopback.host'});
+    await p.evaluate(()=>{
+        syntheticLogin('marker-private',5);
+        window.view.LocationPathName='/library/home';
+        function find(n,type,label){
+            if(Array.isArray(n))return n.map(v=>find(v,type,label)).find(Boolean);
+            if(!n?.props)return;
+            if(n.type===type && (!label||n.props.children===label))return n.props;
+            return find(n.props.children,type,label);
+        }
+        window.field=(label,type='button')=>find(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type(),type,label);
+        window.press=label=>{const b=field(label);if(!b||b.disabled)throw Error(label);b.onClick();};
+        window.summaryText=()=>JSON.stringify(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type());
+    });
+    await p.waitForFunction(()=>!field('Начать сбор').disabled,null,{timeout:8000});
+    await p.evaluate(()=>{field(null,'select').onChange({currentTarget:{value:'steam'}});press('Начать сбор')});
+    const base=img.replace('fastly','akamai').split('?')[0];
+    let pending;
+    await p.route('https://shared.akamai.steamstatic.com/**',r=>{
+        const u=r.request().url();
+        if(u.endsWith('=2')){pending=r;return;}
+        if(u.endsWith('=3'))return r.abort();
+        return r.fulfill({contentType:'image/png',body:pixel});
+    });
+    await p.evaluate(src=>{
+        const root=document.querySelector('div.vkanknXlxnc-');
+        root.replaceChildren();
+        for(let i=1;i<=6;i++){
+            const im=new Image(40,40);im.src=src+'?t='+i;
+            if(i===4)im.hidden=true;
+            if(i===5)im.style.cssText='position:absolute;top:4000px';
+            if(i===6)im.style.visibility='hidden';
+            root.append(im);
+        }
+        const local=new Image(40,40);local.src='/private-marker.jpg';root.append(local);
+    },base);
+    await p.waitForFunction(()=>document.images[0].naturalWidth && document.images[2].complete);
+    await p.waitForTimeout(1350);
+    await pending.fulfill({contentType:'image/png',body:pixel});
+    await p.waitForFunction(()=>document.images[1].naturalWidth);await p.waitForTimeout(700);
+    await p.evaluate(()=>press('Остановить для просмотра'));
+    const opened=p.waitForEvent('popup');
+    await p.evaluate(()=>{window.settingsPopup=window.open('about:blank','settings')});
+    const popup=await opened;
+    await popup.bringToFront();
+    await p.evaluate(()=>{
+        const doc=settingsPopup.document;
+        const area=doc.createElement('textarea');doc.body.append(area);
+        field(null,'textarea').ref(area);
+        const copy=doc.createElement('button');copy.textContent='Копировать отчёт';
+        copy.onclick=()=>press('Копировать отчёт');doc.body.append(copy);
+        if(!field('Копировать отчёт').disabled)throw Error('copy available before preview');
+        press('Показать отчёт');
+        Object.defineProperty(navigator,'clipboard',{value:{writeText(){window.wrongRealm=true;throw Error()}}});
+    });
+    const preview=await popup.locator('textarea').inputValue();
+    assert.match(preview,/Библиотека steam .*снимок=2\/0\/1 пик=2\/1\/1 замены=0 возвраты=0/);
+    assert.doesNotMatch(preview,/marker|jpg|https|730|76561|library_/);
+    await popup.locator('button').click();
+    await p.waitForFunction(()=>summaryText().includes('Отчёт скопирован'),null,{timeout:2500});
+    assert.equal(await popup.evaluate(()=>navigator.clipboard.readText()),preview);
+    assert.equal(await p.evaluate(()=>!!window.wrongRealm),false);
+    for(const denied of [true,false]){
+        await popup.evaluate(denied=>{
+            Object.defineProperty(navigator,'clipboard',{configurable:true,value:denied?{writeText:async()=>{throw Error('no')}}:undefined});
+        },denied);
+        await popup.locator('button').click();
+        await p.waitForFunction(()=>summaryText().includes('Отчёт выделен'),null,{timeout:1500});
+        assert.equal(await popup.locator('textarea').evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),preview);
+        assert.doesNotMatch(await p.evaluate(()=>summaryText()),/Отчёт скопирован/);
+    }
+    await p.evaluate(()=>syntheticLogin('',0));
+    assert.equal(await popup.locator('textarea').inputValue(),'');
+    await popup.close();
 });

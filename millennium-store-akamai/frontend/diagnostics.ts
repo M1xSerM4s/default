@@ -15,8 +15,8 @@ export type Stage=keyof typeof stages;
 export function decode(data:unknown) {
     const counts=metrics();
     const keys=Object.keys(counts) as (keyof Counts)[];
-    if (!Array.isArray(data) || data.length!==keys.length+1 || !data.every(n=>
-        Number.isSafeInteger(n) && n>=0 && n<=2147483647) || data[0]>=labels.length) return undefined;
+    if (!Array.isArray(data) || data.length!==keys.length+1 || !Array.from(data).every(n=>
+        Number.isSafeInteger(n) && n>=0 && n<=1000000) || data[0]>=labels.length) return undefined;
     keys.forEach((key,i)=>counts[key]=data[i+1]);
     return {section:labels[data[0]], counts};
 }

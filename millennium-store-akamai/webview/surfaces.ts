@@ -2,6 +2,7 @@ import { prepare } from "./rules.ts";
 import {pageKey} from "./address.ts";
 
 export type Surface = "store" | "catalog" | "workshop" | "community" | "market" | "profile" | "news" | "wishlist" | "guides";
+export const sections:Record<Surface,number>={store:0,catalog:1,workshop:2,community:3,market:4,profile:5,news:6,wishlist:7,guides:8};
 const queryKeys = new Set(("id appid p page l cc snr sort sort_by order actualsort browsesort section " +
     "browsefilter bShowIncompatibleTags searchtext searchText requiredtags[] excludedtags[] " +
     "numperpage days period textsearch query start count filter tab view _cdn language " +

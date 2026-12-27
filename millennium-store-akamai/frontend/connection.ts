@@ -1,7 +1,7 @@
 import type {CDN} from "../cdn";
 import type {journal} from "./journal";
 import {MillenniumChromeDevToolsProtocol,Router} from "millennium";
-import {surface} from "../webview/surfaces";
+import {surface,sections,rescueRoute} from "../webview/surfaces";
 import {pageKey,requested} from "../webview/address";
 import worker from "../build/worker";
 import {decode,Sample,Stage} from "./diagnostics";
@@ -75,7 +75,9 @@ export function connection(permitted:()=>boolean,auto:()=>boolean,choice:()=>CDN
         if(Date.now()<until) return;
         if(session && (session.url!==match.url || session.desktop!==match.desktop)) drop();
         const generation=revision,mode=choice();
-        const token=surface(new URL(match.url))==="store"?log.ticket():undefined;
+        const section=sections[surface(new URL(match.url))!];
+        const token=log.ticket();
+        const sameRoute=()=>{const current=select();return typeof current!=="string" && current.route===match.route;};
         const live=()=>{
             if(stopped || generation!==revision || !permitted()) return false;
             const current=select();
@@ -119,7 +121,7 @@ export function connection(permitted:()=>boolean,auto:()=>boolean,choice:()=>CDN
                 // Chromium uses the top-level page target id as the main frame id.
                 // A mismatch fails closed. Do not enumerate child frames.
                 const world=await wait(api.send("Page.createIsolatedWorld",{
-                    frameId:targetId,worldName:"com.m1xserm4s.storeakamai.graphics.v4"
+                    frameId:targetId,worldName:"com.m1xserm4s.storeakamai.graphics.v41"
                 },session.id));
                 if(!Number.isSafeInteger(world.executionContextId) || world.executionContextId<=0) throw new Error();
                 error="C2";
@@ -135,9 +137,10 @@ export function connection(permitted:()=>boolean,auto:()=>boolean,choice:()=>CDN
             // The function handle is bound to the document. Never fall back to
             // the default context, even when the next URL is identical.
             const sent=Date.now();
+            const observe=rescueRoute(new URL(match.url)) && token!==undefined && token===log.ticket();
             const reply=await wait(api.send("Runtime.callFunctionOn",{
-                objectId:session.handle,functionDeclaration:"function(url,time,show,cdn){return this(url,time,show,cdn)}",
-                arguments:[{value:match.url},{value:sent},{value:auto()},{value:mode}],returnByValue:true,silent:true
+                objectId:session.handle,functionDeclaration:"function(url,time,show,cdn,observe){return this(url,time,show,cdn,observe)}",
+                arguments:[{value:match.url},{value:sent},{value:auto()},{value:mode},{value:observe}],returnByValue:true,silent:true
             },session.id));
             if(reply.exceptionDetails || Date.now()<sent || Date.now()-sent>=850) throw new Error();
             const value=reply.result?.value;
@@ -147,15 +150,25 @@ export function connection(permitted:()=>boolean,auto:()=>boolean,choice:()=>CDN
                 if(value===2 || value===4 || (value===1 && failures>=5)) idle=match;
                 throw new Error();
             }
-            const data=decode(value);
-            if(!data) throw new Error();
-            if(token!==undefined && value[0]===0)log.record(token,session.marker,mode,data.counts);
+            const data=decode(observe && Array.isArray(value)?value.slice(0,-3):value);
+            if(!data || value[0]!==section){error="D1";throw new Error();}
+            if(token!==undefined && sameRoute()){
+                if(session.route!==match.route){session.marker={};session.route=match.route;}
+                const c=data.counts;
+                const ugc:number[]=observe?Array.from(value.slice(-3)):[];
+                if((!observe || (ugc[0]<=c.loaded && ugc[1]<=c.pending && ugc[2]<=c.errors)) &&
+                    c.okStatic+c.waitStatic+c.errStatic===c.aka+c.fast &&
+                    c.okStatic<=c.loaded && c.waitStatic<=c.pending && c.errStatic<=c.errors &&
+                    c.rescued<=c.tried && (![5,7].includes(section) ||
+                    c.okStatic+c.waitStatic+c.errStatic===c.loaded+c.pending+c.errors))
+                    log.record(token,session.marker,mode,section,c,ugc);
+            }
             sample={...data,time:sent,mode,fastly:new URL(match.url).searchParams.get("_cdn")==="fastly",akamai:requested(match.url)};
             failures=0;mark("OK");
         } catch {
             drop();
             if(generation===revision && !stopped) {
-                if(token!==undefined && live())log.record(token,undefined,mode,undefined,error);
+                if(token!==undefined && live() && sameRoute())log.fault(token,mode,error);
                 mark(error);
                 failures++;
                 until=Date.now()+Math.min(5000,250*2**Math.min(5,failures-1));

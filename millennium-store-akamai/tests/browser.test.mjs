@@ -187,7 +187,7 @@ test('trusted click repairs a reverted sale card, one native navigation',async t
 });
 test('paused capture removed and diagnostics only from a trusted shortcut',async t=>{
     const {page:p}=await fixture(t);await waitHref(p,prepared);
-    const badge=p.getByText('Store Akamai 0.4.0',{exact:false});
+    const badge=p.getByText('Store Akamai 0.4.1',{exact:false});
     await p.keyboard.press('Alt+Shift+KeyK');
     assert.match(await p.locator('aside').innerText({timeout:1500}),/Ссылки подготовлены\s*1/);
     await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
@@ -295,7 +295,7 @@ test('trusted Ctrl and Alt shortcuts leave default behavior alone and avoid fiel
         window.addEventListener('keydown',e=>{if(e.code==='KeyK')window.prevented.push(e.defaultPrevented)});
         document.body.insertAdjacentHTML('beforeend','<input>');
     });
-    const badge=p.getByText('Store Akamai 0.4.0',{exact:false});
+    const badge=p.getByText('Store Akamai 0.4.1',{exact:false});
     await p.locator('input').focus();await p.keyboard.press('Control+Shift+KeyK');
     assert.equal(await badge.count(),0);
     await p.locator('input').blur();

@@ -8,7 +8,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let browser;
 before(async()=>browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium',headless:true}));
 after(()=>browser.close());
-async function fixture(t){
+async function fixture(t,identity={},config){
     const p=await browser.newPage({userAgent:'Valve Steam Client/SteamUI'});
     let visits=0;
     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
@@ -23,7 +23,7 @@ async function fixture(t){
     });
     await p.goto(shop,{waitUntil:'domcontentloaded'});
     const host=await browser.newBrowserCDPSession();
-    const c=await client(),view=manager(c);
+    const c=await client(config,identity),view=manager(c);
     c.ctx.Date=Date;await c.step(0);
     const m=c.ctx.MainWindowBrowserManager;
     const sessions=new Map(),calls=[],results=[],faults=[];
@@ -45,7 +45,7 @@ async function fixture(t){
                 await ch?.detach();return {};
             }
             assert.ok(['Page.createIsolatedWorld','Runtime.callFunctionOn'].includes(method));
-            if(method==='Page.createIsolatedWorld')assert.equal(args.worldName,'com.m1xserm4s.storeakamai.graphics.v4');
+            if(method==='Page.createIsolatedWorld')assert.equal(args.worldName,'com.m1xserm4s.storeakamai.graphics.v41');
             if(method==='Runtime.callFunctionOn')assert.ok(args.executionContextId>0 || args.objectId);
             const result=await sessions.get(sid).send(method,args);
             if(args.objectId)results.push(result.result.value);
@@ -71,7 +71,7 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
     await connect();
     assert.equal(visits(),1);
     assert.equal(await p.evaluate(()=>typeof window.MILLENNIUM_API),'undefined');
-    assert.equal(await p.evaluate(()=>window[Symbol.for("com.m1xserm4s.storeakamai.graphics.v4")]),undefined);
+    assert.equal(await p.evaluate(()=>window[Symbol.for("com.m1xserm4s.storeakamai.graphics.v41")]),undefined);
     assert.equal(await p.locator('a').getAttribute('href'),'/app/123/?_cdn=akamai');
     await tick();
     assert.deepEqual(results.at(-1).slice(0,4),[0,1,1,1]);
@@ -103,7 +103,7 @@ test('STAR standalone client, no WebKit, isolated first document, image states a
         document.body.style.cssText="margin:0;background:#102033";
         const root=document.body.firstChild;
         const buttons=root.querySelectorAll('button');
-        const top=buttons[2];
+        const top=[...buttons].find(el=>el.textContent.includes('Загружено'));
         const below=[...root.querySelectorAll('div')].find(el=>el.textContent==='Библиотека');
         if(top.getBoundingClientRect().bottom>670 || below.getBoundingClientRect().top<top.getBoundingClientRect().bottom)throw Error('order');
         if(root.innerText.includes('B1') || !root.innerText.includes('Прошлая сводка'))throw Error('inactive settings');
@@ -377,4 +377,150 @@ test('STAR real public URL forms, cache, srcset, lazy, CSS and live stats remain
     await connect();
     assert.equal(results.at(-1)[5],0);
     assert.equal(results.at(-1)[1],6);
+});
+
+const domains=['https://store.steampowered.com','https://steamcommunity.com'];
+const cases=[
+    ['Магазин',0,'/app/42/'],
+    ['Каталог',0,'/explore/'],
+    ['Мастерская',1,'/workshop/browse/?appid=42'],
+    ['Сообщество',1,'/app/42/discussions/'],
+    ['Площадка',1,'/market/'],
+    ['Профиль',1,'/id/SyntheticMarker/'],
+    ['Новости',0,'/news/'],
+    ['Список желаемого',0,'/wishlist/id/SyntheticMarker/'],
+    ['Руководства',1,'/app/42/guides/']
+];
+function lookup(node,type,label){
+    if(Array.isArray(node))return node.map(n=>lookup(n,type,label)).find(Boolean);
+    if(!node?.props)return;
+    if(node.type===type && (!label || node.props.children===label))return node.props;
+    return lookup(node.props.children,type,label);
+}
+async function logged(t,mode='steam'){
+    let login;
+    const id={app:{LoginState:5,BHasCurrentUser:()=>true,GetCurrentUser:()=>({strSteamID:'76561'+'1'.repeat(12)})},
+        user:{RegisterForLoginStateChange(cb){login=cb;return {unregister(){}}}}};
+    const env=await fixture(t,id,{get:async()=>mode,set:async()=>{}});
+    const {c}=env;
+    login('private-marker',5);
+    const clipboard=[];
+    c.ctx.navigator={clipboard:{writeText:()=>assert.fail('shared context')}};
+    const ownerDocument={hasFocus:()=>true,defaultView:{navigator:{clipboard:{writeText:async v=>clipboard.push(v)}}}};
+    const get=(type,label)=>lookup(c.settings(),type,label);
+    function press(label){
+        const b=get('button',label);assert.ok(b&&!b.disabled,label);b.onClick();
+    }
+    const start=()=>press('Начать сбор');
+    async function exportLog(empty=false){
+        press('Остановить для просмотра');
+        const field={ownerDocument,isConnected:true,value:''};
+        get('textarea').ref(field);
+        assert.ok(get('button','Копировать отчёт').disabled);
+        press('Показать отчёт');
+        if(empty){assert.ok(get('button','Копировать отчёт').disabled);return field.value;}
+        press('Копировать отчёт');await sleep(1);
+        assert.equal(clipboard.at(-1),field.value);assert.match(c.summary(),/Отчёт скопирован/);
+        assert.doesNotMatch(field.value,/SyntheticMarker|private-marker|steamstatic|https?:|steamcommunity|\.jpg|76561|token|header|example|\/app\//i);
+        assert.deepEqual(c.logs,[]);
+        return field.value;
+    }
+    return {...env,start,exportLog,get,press};
+}
+const staticArt='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/42/header.jpg';
+const okArt=r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>'});
+for(const [name,host,path] of cases){
+    test('STAR report, actual isolated page to preview and owner clipboard · '+name,async t=>{
+        const {m,p,connect,tick,start,exportLog}=await logged(t);
+        m.m_URL=domains[host]+path;
+        await p.goto(m.m_URL,{waitUntil:'domcontentloaded'});
+        let pending;
+        await p.route('https://shared.fastly.steamstatic.com/**',r=>{
+            const src=r.request().url();
+            if(src.endsWith('?t=2')){pending=r;return;}
+            if(src.endsWith('?t=3'))return r.abort();
+            return okArt(r);
+        });
+        await connect();
+        await p.evaluate(src=>{
+            document.body.innerHTML='<div class="avatar">private-marker<img src="/avatar"></div><form><img src="'+src+'?t=90"></form><div data-chat><img src="'+src+'?t=91"></div>';
+            for(let i=1;i<=3;i++){const im=new Image(50,50);im.src=src+'?t='+i;document.body.append(im);}
+        },staticArt);
+        await p.waitForFunction(()=>document.images[3].naturalWidth && document.images[5].complete);
+        await tick();start();await tick();await tick();
+        assert.ok(pending);await okArt(pending);
+        await p.waitForFunction(()=>document.images[4].naturalWidth);
+        await tick();await tick();
+        const out=await exportLog();
+        assert.equal(out.split('\n').length,3);
+        assert.ok(out.includes(name+' steam '),out);
+        assert.match(out,/ожидание_с=0\.5 снимок=2\/0\/1 пик=2\/1\/1/);
+        assert.match(out,/замены=0 подтверждено=0 возвраты=0/);
+        if(name==='Профиль'||name==='Список желаемого')assert.doesNotMatch(out,/наборы|ссылки|пробы|превью|приоритет/);
+    });
+}
+test('STAR grouped report covers switches, baseline, no history, inactive and unsupported pages',async t=>{
+    const {m,p,connect,tick,start,exportLog,get,press,view}=await logged(t);
+    await connect();start();await tick();
+    for(const path of ['/app/1/','/app/2/','/explore/','/app/1/']){
+        m.m_URL=shop+path.slice(1);
+        await p.evaluate(url=>history.pushState({},'',url),m.m_URL);
+        await connect();
+    }
+    for(const value of ['fastly','akamai','steam']){
+        get('select').onChange({currentTarget:{value}});await connect();await tick();
+    }
+    for(const path of ['/login/','/chat/','/checkout/','/account/','/tradeoffer/','/?token=SyntheticMarker']){
+        m.m_URL=shop+path.slice(1);await tick();
+    }
+    m.m_URL=shop+'news/';view.BrowserWindow.document.hidden=true;await tick();
+    const report=await exportLog();
+    assert.deepEqual(report.split('\n').slice(2).map(s=>s.split(' ').slice(0,2).join(' ')),
+        ['Магазин akamai','Магазин fastly','Магазин steam','Каталог steam']);
+    assert.doesNotMatch(report,/ссылки=[1-9]|Сбой|Новости/);
+    press('Стереть');start();await tick();
+    const empty=await exportLog(true);assert.match(empty,/Нет подтверждённых данных/);
+});
+for(const route of [workshop,domains[1]+'/app/42/guides/',domains[1]+'/app/42/screenshots/'])test('STAR normal, stalled, failed and rescued previews · '+route.split('/').at(-2),async t=>{
+    const {m,p,connect,tick,start,exportLog,results}=await logged(t,'akamai');
+    const base='https://images.steamusercontent.com/ugc/1/'+'B'.repeat(40)+'/?ima=fit&impolicy=Letterbox&imcolor=%23000000&imw=';
+    const urls=[];
+    await p.route('https://images.steamusercontent.com/**',r=>{
+        const u=r.request().url();urls.push(u);
+        if(u.includes('=321&'))return;
+        if(u.includes('=322&'))return r.abort();
+        return okArt(r);
+    });
+    await p.route('https://images.akamai.steamusercontent.com/**',okArt);
+    m.m_URL=route;await p.goto(route,{waitUntil:'domcontentloaded'});await connect();
+    assert.equal(results.at(-1).length,21);
+    start();await tick();
+    await p.evaluate(base=>{
+        document.body.replaceChildren();
+        for(const w of [320,321,322]){
+            const im=new Image(90,80);im.src=base+w+'&imh=181&letterbox=true';document.body.append(im);
+        }
+    },base);
+    await p.waitForFunction(()=>document.images[0].naturalWidth && document.images[2].complete);
+    await tick();assert.deepEqual(results.at(-1).slice(-3),[1,1,1]);
+    for(let i=0;i<6;i++){await sleep(210);await tick();}
+    assert.deepEqual(results.at(-1).slice(-3),[2,1,0]);
+    const out=await exportLog();
+    assert.match(out,/превью=2\/1\/0 пик_превью=2\/1\/1/);
+    assert.match(out,/приоритет=[1-3] пробы=1 резерв=1/);
+    assert.equal(urls.length,3);assert.doesNotMatch(out,/ugc|BBBB|steamusercontent/);
+    await tick();assert.equal(results.at(-1).length,21);
+});
+test('STAR unchanged first snapshot, no counters from prior consent, no errors on normal exit',async t=>{
+    const {c,p,m,start,exportLog,connect,tick,press}=await logged(t,'akamai');
+    await connect();start();await tick();await tick();
+    const text=await exportLog();
+    assert.match(text,/Магазин akamai сек=0.5 .*нет подходящих изображений в снимке/);
+    assert.match(text,/ссылки=0/);
+    press('Стереть');start();
+    await p.goto(shop,{waitUntil:'domcontentloaded'});await tick();
+    m.m_lastLocation.pathname='/settings/';await tick();
+    const out=await exportLog(true);
+    assert.doesNotMatch(out,/C3|Магазин/);
+    assert.deepEqual(c.logs,[]);
 });
