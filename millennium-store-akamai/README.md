@@ -1,6 +1,6 @@
-# Store Akamai 0.4.1 для Millennium
+# Store Akamai 0.4.2 для Millennium
 
-**[Скачать ZIP](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/millennium-store-akamai-0.4.1.zip)** · [SHA256 архива](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/millennium-store-akamai-0.4.1.zip.sha256) · [Только STAR](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/0.4.1/com.m1xserm4s.storeakamai.star) · [SHA256 плагина](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/0.4.1/com.m1xserm4s.storeakamai.star.sha256)
+**[Скачать ZIP](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/millennium-store-akamai-0.4.2.zip)** · [SHA256 архива](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/millennium-store-akamai-0.4.2.zip.sha256) · [Только STAR](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/0.4.2/com.m1xserm4s.storeakamai.star) · [SHA256 плагина](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/0.4.2/com.m1xserm4s.storeakamai.star.sha256)
 
 Плагин для настольного Steam на **Windows x64 с Millennium 3.10.0**. Помогает загружать графику в магазине, Мастерской и других разделах. Эффект зависит от сети, страницы и того, какой сервер уже выбрал Steam.
 
@@ -8,7 +8,15 @@
 
 **Предварительная версия для проверки в Windows.** Millennium — сторонний загрузчик. Плагин меняет интерфейс, адреса части изображений и ссылок. Возможны дополнительные обращения к Steam. Ознакомьтесь с разделами 2 и 4 [Соглашения подписчика Steam](https://store.steampowered.com/subscriber_agreement/?l=russian) и [описанием рисков](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/RISKS.md). Пауза на время игры не гарантирует одобрения Valve или совместимости с античитами.
 
-[Исходники 0.4.1](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/millennium-store-akamai-0.4.1-source.zip) · [Все SHA256](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/0.4.1/SHA256SUMS) · [Проверки](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/CHECKS.md)
+[Исходники 0.4.2](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/millennium-store-akamai-0.4.2-source.zip) · [Все SHA256](https://raw.githubusercontent.com/M1xSerM4s/default/main/millennium-store-akamai/dist/0.4.2/SHA256SUMS) · [Проверки](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/CHECKS.md)
+
+## Что исправлено в 0.4.2
+
+**Повторный сбор диагностики.** После «Стереть» или автоматического удаления отчёта кнопка «Начать сбор» снова доступна в том же окне настроек. Старый отчёт скрывается сразу.
+
+**Список желаемого.** Если Steam сам добавляет `sort=releasedate` при сортировке по дате выхода, плагин продолжает обрабатывать разрешённые обложки. Сортировка и адрес остаются такими, как их установил Steam. Другие значения и повторяющийся параметр `sort` в списке желаемого не поддерживаются. На страницы профиля это исключение не распространяется.
+
+Чтобы проверить исправление, включите диагностику, откройте список желаемого с сортировкой по дате выхода и оставьте его активным несколько секунд. Остановите сбор и нажмите **Показать отчёт**. Должна появиться группа **Список желаемого**. В отчёте нет адреса, идентификатора пользователя или параметров сортировки.
 
 ## Установка
 
@@ -19,7 +27,7 @@ Millennium позволяет подключать плагины к насто�
 3. Запустите Steam, откройте **Steam → Millennium → Плагины**, включите **Store Akamai** и сохраните изменения. Если появится запрос, подтвердите перезагрузку интерфейса.
 4. Нажмите стрелку справа от **Store Akamai** и выберите **Настроить**. Здесь видны статус и переключатель ручной паузы.
 
-Для проверки архива выполните в PowerShell `Get-FileHash .\millennium-store-akamai-0.4.1.zip -Algorithm SHA256` и сравните результат с SHA256 по ссылке выше.
+Для проверки архива выполните в PowerShell `Get-FileHash .\millennium-store-akamai-0.4.2.zip -Algorithm SHA256` и сравните результат с SHA256 по ссылке выше.
 
 ## Как выбрать CDN
 
@@ -62,7 +70,7 @@ Millennium позволяет подключать плагины к насто�
 - В Мастерской, руководствах и публичных скриншотах отдельно считаются разрешённые миниатюры с размерами. В отчёт не включаются их содержимое и адреса. Состояние CSS-фона без отдельного запроса надёжно узнать нельзя. Учитываются только действия плагина с такими фонами. Профили и желаемое ограничены обложками игр. В библиотеке учитываются только видимые разрешённые сетевые обложки. Локальные файлы и перечень игр не запрашиваются.
 - При сбое подключения возможна отдельная строка с режимом, кодом и числом повторов. Скрытые вкладки и неподдерживаемые экраны не получают собственных строк. Если вход не подтверждён, сбор недоступен.
 
-**Макет настроек 272 × 750** на синтетических данных в Chromium
+**Макет настроек 272 × 750 из версии 0.4.1** на синтетических данных в Chromium
 
 [Выкл](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/docs/0.4.1/report-off.png) · [Нет данных](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/docs/0.4.1/report-empty.png) · [Запись](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/docs/0.4.1/report-recording.png) · [Готово](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/docs/0.4.1/report-ready.png) · [Предпросмотр](https://github.com/M1xSerM4s/default/blob/main/millennium-store-akamai/docs/0.4.1/report-preview.png)
 

@@ -34,7 +34,11 @@ export function surface(url:URL):Surface | null {
     if(restricted) {
         if (/\/(?:login|edit|settings|account|payment|trade|inventory|chat|checkout|overlay|oauth|my)(?:\/|$)/i.test(path) ||
             /(?:token|secret|session|signature|password|[a-z0-9]{32})/i.test(path) || url.hash) return null;
+        // Only the confirmed, single literal sort on a store wishlist.
+        const releaseSort=store && url.searchParams.getAll("sort").length===1 &&
+            url.search.slice(1).split("&").includes("sort=releasedate");
         for (const [key,v] of url.searchParams) {
+            if (key==="sort" && releaseSort && v==="releasedate") continue;
             if (key==="l" && /^[a-z]{2,16}$/.test(v) || key==="p" && /^\d{1,6}$/.test(v) ||
                 key==="snr" && /^[0-9_]{1,60}$/.test(v) || key==="_cdn" && (v==="akamai" || v==="fastly")) continue;
             return null;

@@ -67,7 +67,7 @@ function Settings() {
     return <div style={{background:p.base,color:p.text,font:"15px/1.45 'Segoe UI',sans-serif",
         padding:9,borderRadius:12,maxHeight:"min(750px, 94vh)",overflowY:"auto",boxSizing:"border-box",
         minWidth:0,width:"100%",overflowWrap:"anywhere",whiteSpace:"normal"}}>
-        <div style={{...hint,letterSpacing:1}}>STORE AKAMAI · 0.4.1</div>
+        <div style={{...hint,letterSpacing:1}}>STORE AKAMAI · 0.4.2</div>
         <div style={{...grid,margin:"4px 0 6px"}}>
             <div><div style={hint}>Плагин</div><b style={{color:state===ACTIVE?"#87efc0":"#ffcf81"}}>{state}</b></div>
             <div><div style={hint}>Страница{ordinary?"":" · "+stage}</div><b style={{color:live?"#87efc0":ordinary?p.muted:"#ffcf81"}}>{stages[stage]}</b></div>

@@ -77,7 +77,7 @@ export function popup(doc:Document,title:string,sections:Section[],note:string,c
     x.setAttribute("aria-label","Закрыть статистику");
     x.onclick=close;
     el.onkeydown=e=>{if(e.key==="Escape")close();};
-    item(el,"div","Store Akamai 0.4.1","color:#84e2ff;font-weight:600");
+    item(el,"div","Store Akamai 0.4.2","color:#84e2ff;font-weight:600");
     item(el,"div",title,"font-size:18px;font-weight:650");
     const subtitle=item(el,"div",note,"color:#c5d5e6;font-size:13px;margin:4px 0");
     item(el,"div",hintText,"color:#ffe0a1;font-weight:600;font-size:14px;margin:8px 0");

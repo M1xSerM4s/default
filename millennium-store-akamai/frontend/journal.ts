@@ -143,7 +143,7 @@ export function journal(allowed:()=>boolean,onLogin:()=>void) {
     function text(){
         const r=check();
         if(!r || r.recording)return "";
-        const lines=["Store Akamai 0.4.1","Снимки и пики · готово/ожидание/сбой. Действия после первого снимка."];
+        const lines=["Store Akamai 0.4.2","Снимки и пики · готово/ожидание/сбой. Действия после первого снимка."];
         for(const key of [...r.groups.keys()].sort()){
             const g=r.groups.get(key)!;
             const triple=(values:number[],i:number)=>values.slice(i,i+3).join("/");

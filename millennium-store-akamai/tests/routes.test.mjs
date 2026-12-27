@@ -48,3 +48,27 @@ test('no expansion to private operations or secret addresses',()=>{
     for(const url of [store+'.example/wishlist/',hub+'@foreign.test/id/example/','http://steamcommunity.com/id/example/'])
         assert.equal(surface(new URL(url)),null);
 });
+
+test('wishlist release order stays cover-only and cannot become a prepared link',()=>{
+    for(const path of ['/wishlist/','/wishlist/id/Fixture/','/wishlist/profiles/'+'0'.repeat(17)+'/']){
+        for(const suffix of ['?sort=releasedate','?l=russian&sort=releasedate&p=2#scrollTop=5']){
+            const raw=store+path+suffix;
+            const url=new URL(raw);
+            assert.equal(surface(url),'wishlist');
+            assert.equal(url.href,raw);
+            assert.equal(prepare(raw),null);
+        }
+    }
+});
+test('wishlist sort rejects duplicates, ambiguous spellings, secrets, other screens and profiles',()=>{
+    for(const query of ['sort','sort=','sort=unknown','sort=ReleaseDate','sort=releasedate%20',
+        'sort=release%64ate','%73ort=releasedate','sort=releasedate&sort=releasedate',
+        'sort=releasedate&%73ort=other','sort=other&sort=releasedate','sort=releasedate&token=hidden',
+        'sort=releasedate&extra=1','sort=releasedate#private','sort=releasedate&sort[]=releasedate']){
+        assert.equal(surface(new URL(store+'/wishlist/id/Fixture/?'+query)),null,query);
+    }
+    for(const path of [hub+'/id/Fixture/',hub+'/profiles/'+'0'.repeat(17)+'/',store+'/wishlist/id/Fixture/edit/',
+        store+'/wishlist/profiles/123/',store+'/wishlist/id/login/',store+'/account/']){
+        assert.equal(surface(new URL(path+'?sort=releasedate')),null);
+    }
+});

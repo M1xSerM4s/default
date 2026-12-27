@@ -85,3 +85,63 @@ test('STAR report panel 272 × 750 · off, empty, active, ready, preview and key
     assert.ok(await page.locator('textarea').evaluate(e=>e.scrollTop>0));
     login('',0);assert.equal(field.value,'');assert.doesNotMatch(JSON.stringify(c.settings()[4]),/Список желаемого/);
 });
+
+// Optional real React fixture, kept out of the plugin and the production dependency tree.
+// Install react and react-dom 18.3.1 under build/react-test and set REACT_FIXTURE=1.
+if(process.env.REACT_FIXTURE)test('STAR React keeps settings mounted through erase, expiry and restart',async t=>{
+    const {build}=await import('esbuild');
+    const {query,id}=await import('./package.mjs');
+    const react=await build({stdin:{resolveDir:process.cwd()+'/build/react-test',contents:
+        'window.SP_REACT=require("react");window.SP_JSX_FACTORY=require("react/jsx-runtime");window.createRoot=require("react-dom/client").createRoot;'},
+        define:{'process.env.NODE_ENV':'"production"'},bundle:true,write:false,platform:'browser'});
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/usr/bin/chromium'});
+    t.after(()=>browser.close());
+    const page=await browser.newPage({viewport:{width:272,height:750}});
+    await page.route('**/*',r=>r.abort());
+    page.setDefaultTimeout(9000);
+    await page.setContent('<div id="panel"></div>');
+    await page.addScriptTag({content:react.outputFiles[0].text});
+    await page.evaluate(()=>{
+        const register=()=>({unregister(){}});
+        window.App={LoginState:5,BHasCurrentUser:()=>true,GetCurrentUser:()=>({strSteamID:'76561'+'3'.repeat(12)})};
+        window.SteamClient={User:{RegisterForLoginStateChange(fn){fn('fixture',5);return register()}},
+            Apps:{GetActiveGameActions:async()=>[],RegisterForGameActionStart:register,RegisterForGameActionEnd:register},
+            GameSessions:{RegisterForAppLifetimeNotifications:register}};
+        window.SteamUIStore={RunningApps:[],IsAnyAppRunning:()=>false,GetShowingLockScreen:()=>false};
+        window.appStore={m_bIsInitialized:true};
+        window.MILLENNIUM_API={definePlugin:fn=>fn,pluginConfig:{get:async()=>undefined}};
+        window.Millennium={exposeObj(){}};
+        window.MILLENNIUM_BACKEND_IPC={postMessage(){}};
+        window.__millennium_plugin_console_binding__=()=>{};
+        const timeout=window.setTimeout.bind(window);
+        window.setTimeout=(fn,ms,...args)=>{
+            if(ms===600000)window.expire=fn;
+            return timeout(fn,ms,...args);
+        };
+    });
+    await page.addScriptTag({content:query('frontend:bundle.js')});
+    await page.evaluate(id=>window.createRoot(document.querySelector('#panel')).render(
+        window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS[id].content),id);
+    const summary=page.locator('details[data-report] > summary');
+    const button=name=>page.getByRole('button',{name,exact:true});
+    await summary.click();
+    await button('Начать сбор').click();
+    await page.evaluate(()=>window.drawer=document.querySelector('details[data-report]'));
+    for(const end of ['erase','expiry']){
+        await button('Остановить для просмотра').click();
+        await button('Показать отчёт').click();
+        await page.locator('textarea').waitFor({state:'visible'});
+        assert.match(await page.locator('textarea').inputValue(),/Нет подтверждённых данных/);
+        if(end==='erase')await button('Стереть').click();
+        else await page.evaluate(()=>{
+            const old=document.querySelector('textarea');
+            window.expire();
+            if(old.value || old.getClientRects().length)throw Error('preview not hidden immediately');
+        });
+        await summary.getByText('Выкл',{exact:true}).waitFor();
+        await summary.click();await summary.click();
+        assert.ok(await page.evaluate(()=>window.drawer===document.querySelector('details[data-report]')));
+        await button('Начать сбор').click({timeout:2500});
+        await button('Остановить для просмотра').waitFor({state:'visible'});
+    }
+});

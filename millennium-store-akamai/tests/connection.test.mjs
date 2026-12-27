@@ -524,3 +524,46 @@ test('STAR unchanged first snapshot, no counters from prior consent, no errors o
     assert.doesNotMatch(out,/C3|Магазин/);
     assert.deepEqual(c.logs,[]);
 });
+
+for(const form of ['id','profiles'])test('STAR canonical wishlist · '+form+' · cover, private report, unchanged sort',async t=>{
+    const {m,p,connect,tick,start,exportLog,results,visits,c}=await logged(t,'akamai');
+    const suffix=form==='id'?'id/SyntheticMarker':'profiles/'+'0'.repeat(17);
+    const root=shop+'wishlist/',canonical=root+suffix+'/?sort=releasedate';
+    m.m_URL=root;await p.goto(root,{waitUntil:'domcontentloaded'});await connect();start();await tick();
+    // Simulate Steam canonicalizing the current document or replacing it.
+    m.m_URL=canonical;
+    if(form==='id')await p.evaluate(url=>history.replaceState({},'',url),canonical);
+    else await p.goto(canonical,{waitUntil:'domcontentloaded'});
+    const before=visits(),historyLength=await p.evaluate(()=>history.length);
+    await connect();await tick();
+    assert.equal(results.at(-1)[0],7);
+    const requests=[];
+    await p.route('https://shared.fastly.steamstatic.com/**',()=>{});
+    await p.route('https://shared.akamai.steamstatic.com/**',r=>{
+        requests.push([r.request().url(),r.request().headers().referer]);return okArt(r);
+    });
+    await p.evaluate(src=>{
+        document.body.innerHTML='<a href="/app/42/">SyntheticMarker</a><img width="60" height="50" src="'+src+'"><div class="avatar"><img src="'+src+'?t=9"></div>';
+    },staticArt);
+    await p.waitForFunction(()=>document.images[0].naturalWidth>0,null,{timeout:3000});
+    await tick();await tick();
+    assert.deepEqual(requests,[[staticArt.replace('fastly','akamai'),undefined]]);
+    assert.equal(await p.locator('a').getAttribute('href'),'/app/42/');
+    assert.equal(p.url(),canonical);assert.equal(visits(),before);
+    assert.equal(await p.evaluate(()=>history.length),historyLength);
+    const out=await exportLog();
+    assert.match(out,/Store Akamai 0\.4\.2/);
+    assert.match(out,/Список желаемого akamai .*снимок=1\/0\/0 .*замены=1 подтверждено=1/);
+    assert.doesNotMatch(out+c.summary(),/releasedate|sort=|SyntheticMarker|0{17}|wishlist\/|\/profiles\//i);
+});
+test('STAR rejects invalid wishlist sorting and sorted profiles before any page command or group',async t=>{
+    const {m,calls,connect,tick,start,exportLog}=await logged(t);
+    await connect();m.m_URL=shop+'wishlist/?sort=unknown';await tick();start();
+    const n=calls.length;
+    for(const url of [shop+'wishlist/?sort=other',shop+'wishlist/id/Fixture/?sort=releasedate&sort=releasedate',
+        shop+'wishlist/?sort=releasedate&token=secret',domains[1]+'/id/Fixture/?sort=releasedate']){
+        m.m_URL=url;await tick();
+    }
+    assert.equal(calls.length,n);
+    assert.match(await exportLog(true),/Нет подтверждённых данных/);
+});

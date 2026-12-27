@@ -46,13 +46,13 @@ export function reportPanel(report:ReturnType<typeof journal>|undefined,verified
             </span>Диагностика
         </summary>
         <div style={{padding:"1px 8px 9px",...muted}}>
-            {!log?<div style={{display:"grid",gap:9}}>
+            {!log?<div key="off" style={{display:"grid",gap:9}}>
                 <div>В отчёте видны разделы Steam, CDN и числа. Без адресов, имён и порядка переходов.</div>
                 <div>До 10 минут в памяти. При паузе или смене входа всё стирается. Отправка только вручную.</div>
                 <button {...focus} type="button" disabled={!verified} style={{...primary,opacity:verified?1:.58}}
                     onClick={action(()=>report?.start(version!))}>Начать сбор</button>
                 {!verified && <div>Нужны активный плагин и подтверждённый вход.</div>}
-            </div>:<div ref={report?.summaryRef} style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:8}}>
+            </div>:<div key="session" ref={report?.summaryRef} style={{display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:8}}>
                 <div style={row}><span>До удаления</span><strong style={{fontVariantNumeric:"tabular-nums",color,fontSize:18}}>
                     {pad(Math.floor(log.left/60))}:{pad(log.left%60)}</strong></div>
                 <div style={{height:5,borderRadius:5,background:"#091e32"}}>
