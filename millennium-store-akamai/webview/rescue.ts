@@ -15,7 +15,7 @@ function source(el:HTMLElement) {
 
 // A single spare slot for stalled public thumbnails. Never change a healthy
 // original. No on-page resource enumeration or access to response bodies.
-export function rescue(allowed:()=>boolean, count:()=>void) {
+export function rescue(allowed:()=>boolean, count:()=>void, attempt:()=>void) {
     const pending = new Map<HTMLElement,{src:string; since:number}>();
     const attempted = new Set<string>();
     let active:HTMLImageElement | undefined, timeout:number, next=0;
@@ -62,6 +62,7 @@ export function rescue(allowed:()=>boolean, count:()=>void) {
             const alt = src.replace("https://images.","https://images.akamai.");
             next=now+2000;
             attempted.add(src);
+            attempt();
             const probe = active = new Image();
             probe.referrerPolicy="no-referrer";
             probe.onerror=stop;

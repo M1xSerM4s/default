@@ -2,13 +2,13 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {client,id,query} from './package.mjs';
 
-test('STAR: expected metadata, lifecycle and two bundles',()=>{
+test('STAR: expected metadata, lifecycle and client only',()=>{
     const meta=JSON.parse(query('metadata'));
     assert.equal(meta.id,id);
-    assert.equal(meta.version,'0.2.2');
+    assert.equal(meta.version,'0.3.0');
     assert.equal(meta.entry,'backend/main.lua');
     assert.match(query('backend:backend/main.lua'),/ready/);
-    for(const key of ['frontend','webkit']) {
+    for(const key of ['frontend']) {
         assert.deepEqual(JSON.parse(query(key)).map(x=>x.name),['bundle.js']);
         assert.doesNotMatch(query(key+':bundle.js'),/\/workspace\/|\/tmp\/|sourceMappingURL/);
     }
@@ -22,9 +22,9 @@ test('initial hold and minimum information',async()=>{
     assert.equal(c.status(),'Активен');
     assert.equal(c.allowed(),true);
     assert.deepEqual([...c.handlers.keys()],['life','start','end']);
-    assert.deepEqual(Object.keys(c.ctx.PLUGIN_LIST[id]).filter(k=>!k.startsWith('__') && k!=='default'),['mayPrepare','pageReport']);
+    assert.deepEqual(Object.keys(c.ctx.PLUGIN_LIST[id]).filter(k=>!k.startsWith('__') && k!=='default'),[]);
     await c.advance(10);
-    assert.deepEqual(c.logs,['Ожидание — 4 с','Активен']);
+    assert.deepEqual(c.logs,['Ожидание — 4 с','Активен','[Store Akamai] B0']);
 });
 test('game already running, minimized, multiple apps, incomplete overview',async()=>{
     const c=await client();
@@ -34,7 +34,7 @@ test('game already running, minimized, multiple apps, incomplete overview',async
     c.running=[];c.any=true;await c.advance(9);assert.equal(c.allowed(),false);
     c.any=false;await c.advance(8); assert.equal(c.allowed(),false);
     await c.step();assert.equal(c.allowed(),true);
-    c.running=[{}];assert.equal(c.allowed(),false);
+    c.running=[{}];await c.step();assert.equal(c.allowed(),false);
 });
 test('two shortcuts with unAppID zero and different instance handles',async()=>{
     const c=await client();await c.advance(8);
@@ -72,7 +72,7 @@ test('uninitialized, missing and malformed signals deny access',async()=>{
     await c.step();assert.equal(c.allowed(),false);
     c.ctx.SteamClient.Apps.GetActiveGameActions=()=>[];await c.advance(9);
     assert.equal(c.allowed(),true);
-    delete c.ctx.SteamClient.GameSessions;assert.equal(c.allowed(),false);
+    delete c.ctx.SteamClient.GameSessions;await c.step();assert.equal(c.allowed(),false);
     c.panel.onDismount();c.ctx.PLUGIN_LIST[id].default();await c.advance(10);assert.equal(c.allowed(),false);
 });
 test('stale async result cannot override game event or stalled signal',async()=>{
@@ -103,33 +103,4 @@ test('client cache lifecycle keeps manual pause, subscriptions and restart delay
     c.manual(false);await c.advance(8);assert.equal(c.allowed(),false);
     await c.step();assert.equal(c.allowed(),true);
     c.panel.onDismount();assert.equal(c.pagehide,undefined);assert.equal(c.pageshow,undefined);
-});
-test('volatile diagnostics distinguish requests, last report, staleness and shutdown',async()=>{
-    const c=await client();
-    const numbers=[2,4,3,2,1,0,6,1,2];
-    assert.match(c.summary(),/нет запросов/);
-    assert.equal(c.report(...numbers),false);
-    assert.equal(c.allowed(),false);assert.match(c.summary(),/отказ/);
-    await c.advance(8);assert.equal(c.allowed(),true);
-    assert.match(c.summary(),/Сводки от страницы ещё нет/);
-    assert.equal(c.report(...numbers),false);
-    assert.match(c.summary(),/Мастерская.*\nСсылки 4 · IMG 3/);
-    c.toggle(true);
-    assert.equal(c.report(...numbers),false);
-    await c.advance(2);c.allowed();assert.equal(c.report(...numbers),true);
-    c.emit('start',100,0,'LaunchApp');assert.equal(c.report(...numbers),false);
-    c.now+=9000;assert.match(c.summary(),/нет свежей связи.*9 с назад/);
-    c.panel.onDismount();assert.match(c.summary(),/нет запросов/);
-});
-test('reject malformed, excessive, stale and manual-pause reports',async()=>{
-    const c=await client();await c.advance(8);c.allowed();c.toggle(true);
-    const values=[0,1,2,3,4,5,6,7,8];
-    for (const bad of [[...values,9],values.slice(0,8),[7,...values.slice(1)],
-        ...[-1,1.5,NaN,Infinity,65536,'4',false,null,{},[]].map(n=>[0,n,...values.slice(2)])]){
-        assert.equal(c.report(...bad),false);
-    }
-    assert.match(c.summary(),/Сводки от страницы ещё нет/);
-    await c.advance(2);assert.equal(c.report(...values),false);
-    c.allowed();c.manual(true);assert.equal(c.report(...values),false);
-    assert.match(c.summary(),/Сводки от страницы ещё нет/);
 });

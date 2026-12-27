@@ -1,14 +1,14 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
-import {client,query} from './package.mjs';
+import {driven,client,query} from './package.mjs';
 import {picture} from '../webview/rules.ts';
 const origin='https://steamcommunity.com';
 const base='https://images.steamusercontent.com/ugc/13560700900787530535/139A6CCE68392396887103518E0361D86E6B4391/';
 const art=base+'?ima=fit&impolicy=Letterbox&imcolor=%23000000&imw=322&imh=181&letterbox=true';
 const bg=base+'?imw=200&&ima=fit&impolicy=Letterbox&imcolor=%23000000&letterbox=false';
 const img='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/library_600x900.jpg?t=1793054556';
-const code=query('webkit:bundle.js');
+const code=await driven();
 const alt=s=>s.replace('images.','images.akamai.');
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
 let browser;
@@ -39,7 +39,6 @@ async function page(t,path,body='',mode='ok') {
         for(const proto of [Document.prototype,Element.prototype])for(const key of ['querySelectorAll','querySelector']){
             const old=proto[key];proto[key]=function(...args){window.reads++;return old.apply(this,args)};
         }
-        window.MILLENNIUM_API={ffi:(_,route)=>async()=>{if(route==="frontend:pageReport")return false; window.calls++;return typeof window.access==='function'?window.access():window.access}};
         (0,eval)(code);
     },{code});
     await p.goto(path.startsWith('https:')?path:origin+path,{waitUntil:'domcontentloaded'});
@@ -60,7 +59,7 @@ test('Workshop visible original timeout and CSS fallback keep exact queries, no 
     assert.deepEqual([...new Set(urls.filter(x=>x.includes('akamai')))].sort(),[alt(art),alt(bg)].sort());
     assert.equal(await p.locator('a').getAttribute('href'),'/app/620/');
     await p.keyboard.press('Alt+Shift+KeyK');
-    assert.match(await p.locator('body').innerText(),/резерв 2/);
+    assert.match(await p.locator('body').innerText(),/Резерв применён\s*2/);
 });
 test('healthy CSS and IMG have no alternative traffic after deadline',async t=>{
     const {p,urls}=await page(t,'/workshop/',`<img width=80 height=80 src="${art}"><div class="itemPreviewHolder" style="width:80px;height:80px;background:url('${bg}')"></div>`);
@@ -85,17 +84,17 @@ test('Workshop lazy priority affects browser scheduling before request, no force
 test('pause aborts delayed rescue, no writes from a late probe',async t=>{
     const {p,waiting}=await page(t,'/app/294100/guides/',`<img width=100 height=100 src="${art}" role="button">`,'slowAlt');
     await ready(p);await p.waitForTimeout(2000);assert.equal(waiting.length,1);
-    await p.evaluate(()=>window.access=false);await p.waitForTimeout(600);
+    await p.evaluate(()=>window.access=false);await p.waitForTimeout(1100);
     await waiting[0]();await p.waitForTimeout(150);
     assert.equal(await p.evaluate(()=>document.images[0].src),art);
 });
-test('game event: 4000 new cards during pause, no scans or loads, sparse lease, resume after last exit',async t=>{
+test('game event: 4000 new cards during pause, no scans or loads, no leases, resume after last exit',async t=>{
     const c=await client();await c.advance(8);
     const {p,urls}=await page(t,'/workshop/');
     await p.exposeFunction('permit',()=>c.allowed());
     await p.evaluate(()=>window.access=()=>window.permit());
     await ready(p);c.emit('life',{nInstanceID:1,bRunning:true});
-    await p.waitForTimeout(700);
+    await p.waitForTimeout(1150);
     const start=await p.evaluate(src=>{
         const start=[window.calls,window.reads];
         document.body.insertAdjacentHTML('beforeend',`<img data-delayed-image="${src}">`.repeat(4000));
@@ -103,11 +102,11 @@ test('game event: 4000 new cards during pause, no scans or loads, sparse lease, 
     },img);
     await p.waitForTimeout(5350);
     const [calls,reads,plain]=await p.evaluate(()=>[window.calls,window.reads,document.images[0].dataset.delayedImage]);
-    assert.equal(calls-start[0],1);assert.equal(reads,start[1]);assert.equal(plain,img);assert.equal(urls.length,0);
+    assert.equal(calls-start[0],0);assert.equal(reads,start[1]);assert.equal(plain,img);assert.equal(urls.length,0);
     c.emit('life',{nInstanceID:1,bRunning:false});await c.advance(9);
     await p.waitForFunction(()=>document.images[0].dataset.delayedImage.includes('akamai'),null,{timeout:6500});
 });
-test('hidden tab stops its wakeups, fresh visible grant and FFI loss',async t=>{
+test('hidden tab stops its wakeups, fresh visible grant and lease loss',async t=>{
     const {p}=await page(t,'/app/620/screenshots/',`<img data-src="${img}">`);await ready(p);
     await p.evaluate(()=>{
         window.ticks=0;
@@ -125,15 +124,15 @@ test('hidden tab stops its wakeups, fresh visible grant and FFI loss',async t=>{
     await p.evaluate(()=>window.access=()=>Promise.reject(new Error()));
     await p.waitForFunction(src=>document.images[0].dataset.src===src,img,{timeout:1500});
 });
-for(const route of ['/chat/','/id/sample/inventory/','/market/myhistory/','/tradeoffer/new/','/my/','/workshop/?token=1','/account/','/login/','/profiles/12345678901234567/edit/','/workshop/browse/?browsefilter=mysubscriptions']){
+for(const route of ['/chat/','/id/example/screenshots/','https://store.steampowered.com/wishlist/','/id/sample/inventory/','/market/myhistory/','/tradeoffer/new/','/my/','/workshop/?token=1','/account/','/login/','/profiles/12345678901234567/edit/','/workshop/browse/?browsefilter=mysubscriptions']){
     test('no activation '+route,async t=>{
         const {p}=await page(t,route);await p.waitForTimeout(350);
         assert.equal(await p.evaluate(()=>window.calls),0);
     });
 }
-test('community, news, profile, market, wishlist: graphics only, sensitive and foreign attributes skipped',async t=>{
+test('community, news, market: graphics only, sensitive and foreign attributes skipped',async t=>{
     const {p}=await page(t,'/app/620/');
-    for(const url of ['/discussions/','/app/620/reviews/','/id/example/screenshots/','/app/620/guides/','/market/','https://store.steampowered.com/news/app/620','https://store.steampowered.com/wishlist/']){
+    for(const url of ['/discussions/','/app/620/reviews/','/app/620/guides/','/market/','https://store.steampowered.com/news/app/620']){
         await p.goto(url.startsWith('https:')?url:origin+url);await ready(p);
         await p.evaluate(src=>document.body.innerHTML=`<a href="/app/620/">A</a><img data-src="${src}"><form><img data-src="${src}"></form><img data-src="${src}&token=1">`,img);
         assert.deepEqual(await p.evaluate(()=>[document.links[0].getAttribute('href'),...Array.from(document.images,i=>i.dataset.src)]),['/app/620/',picture(img,false),img,img+'&token=1']);
@@ -162,7 +161,7 @@ async function desktop(t) {
     return p;
 }
 function libraryLabel() {
-    return Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children[1].props.children;
+    return JSON.stringify(Object.values(window.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS)[0].content.type().props.children.slice(6,9));
 }
 test('desktop SDK fallback requires unique focused main window, non-overlay, active and visible root',async t=>{
     const p=await desktop(t);
@@ -174,7 +173,7 @@ test('desktop SDK fallback requires unique focused main window, non-overlay, act
     });
     await p.waitForTimeout(4900);
     assert.equal(await p.evaluate(()=>document.images[0].src),img);
-    assert.doesNotMatch(await p.evaluate(libraryLabel),/распознана/);
+    assert.doesNotMatch(await p.evaluate(libraryLabel),/Распознана/);
     await p.evaluate(()=>{
         window.view.IsOverlayWindow=()=>true;
         document.body.classList.add('Bxv-rzq11qA-');
@@ -196,11 +195,11 @@ test('desktop SDK fallback requires unique focused main window, non-overlay, act
     await p.evaluate(()=>window.MILLENNIUM_API.Router.WindowStore.SteamUIWindows.pop() && true);
     await p.waitForFunction(()=>document.images[0].src.includes('akamai'),null,{timeout:3000});
     await p.keyboard.press('Control+Shift+KeyK');
-    assert.match(await p.locator('body').innerText(),/Библиотека · IMG 1/);
+    assert.match(await p.locator('body').innerText(),/Замены обложек\s*1/);
     await p.evaluate(()=>window.view.LocationPathName='/browser');
     await p.waitForTimeout(650);
     const status=await p.evaluate(libraryLabel);
-    assert.match(status,/Библиотека · распознана .*замен IMG 1/);
+    assert.match(status,/Распознана.*"children":1.*Замены обложек/);
     assert.doesNotMatch(status,/https|Desktop|index|730|browser/);
 });
 test('built client library: desktop and route guards, visible online cover, game shutdown',async t=>{
@@ -211,7 +210,7 @@ test('built client library: desktop and route guards, visible online cover, game
     await p.waitForFunction(()=>document.images[0].src.includes('akamai'),null,{timeout:3000});
     assert.deepEqual(await p.evaluate(()=>Array.from(document.images,i=>i.src)),[picture(img,false),'https://steamloopback.host/local.jpg',img]);
     await p.keyboard.press('Alt+Shift+KeyK');
-    assert.match(await p.locator('body').innerText(),/Библиотека · IMG 1/);
+    assert.match(await p.locator('body').innerText(),/Замены обложек\s*1/);
     const n=await p.evaluate(src=>{
         window.life({bRunning:true,nInstanceID:1});
         const start=window.reads;

@@ -1,9 +1,9 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
-import {query,id,client} from './package.mjs';
+import {driven,query,id,client} from './package.mjs';
 
-const code=query('webkit:bundle.js');
+const code=await driven();
 const origin='https://store.steampowered.com';
 const image='https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/620/header.jpg';
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
@@ -36,17 +36,6 @@ async function fixture(t,options={}) {
     });
     await page.addInitScript(({id,code})=>{
         window.calls=0;window.mode='allow';
-        window.MILLENNIUM_API={ffi:(plugin,method)=>(...args)=>{
-            if (plugin===id && method==='frontend:pageReport')return Promise.resolve(false);
-            if (plugin!==id || method!=='frontend:mayPrepare' || args.length) throw Error('Unexpected RPC');
-            window.calls++;
-            if(window.mode==='error')return Promise.reject(new Error());
-            if(window.mode==='hung')return new Promise(resolve=>window.release=resolve);
-            if(window.mode==='bridge')return window.gate();
-            if(window.mode==='typed')return Promise.resolve({type:'boolean',value:true});
-            if(window.mode==='bad')return Promise.resolve({type:'string',value:'true'});
-            return Promise.resolve(window.mode==='allow');
-        }};
         (0,eval)(code);
     },{id,code});
     await page.goto(options.url||origin+'/');
@@ -107,7 +96,7 @@ test('permission errors, timeout and stale replies restore links without overwri
     await p.evaluate(()=>{window.mode='deny';document.querySelector('#game').setAttribute('href','/checkout/')});
     await p.waitForTimeout(500);assert.equal(await link(p),'/checkout/');
 });
-test('real STAR frontend and webkit through simulated FFI, game start, last exit and manual pause',async t=>{
+test('packed graphics with test leases from STAR gate, game start, last exit and manual pause',async t=>{
     const c=await client();await c.advance(8);
     const {page:p}=await fixture(t);await p.exposeFunction('gate',()=>c.allowed());
     await p.evaluate(()=>window.mode='bridge');await waitHref(p,prepared);
@@ -198,9 +187,9 @@ test('trusted click repairs a reverted sale card, one native navigation',async t
 });
 test('paused capture removed and diagnostics only from a trusted shortcut',async t=>{
     const {page:p}=await fixture(t);await waitHref(p,prepared);
-    const badge=p.getByText('Store Akamai 0.2.2',{exact:false});
+    const badge=p.getByText('Store Akamai 0.3.0',{exact:false});
     await p.keyboard.press('Alt+Shift+KeyK');
-    assert.match(await badge.innerText({timeout:1500}),/Ссылки 1 · IMG 0/);
+    assert.match(await p.locator('aside').innerText({timeout:1500}),/Ссылки подготовлены\s*1/);
     await p.evaluate(()=>window.mode='deny');await waitHref(p,plain);
     await p.keyboard.press('Alt+Shift+KeyK');assert.equal(await badge.count(),0);
     await p.locator('#game').hover();await p.mouse.down();
@@ -219,11 +208,11 @@ test('non-persisted pagehide, lost visibility events, restricted SPA and return'
     assert.equal(await p.evaluate(()=>window.calls),n);
     await p.evaluate(()=>history.back());await waitHref(p,prepared);
 });
-test('three lost RPC replies, no late grant, then recovery',async t=>{
+test('three missed leases, no late grant, then recovery',async t=>{
     const {page:p}=await fixture(t);await waitHref(p,prepared);
     await p.evaluate(()=>{window.baseline=window.calls;window.mode='hung'});
     await waitHref(p,plain);
-    await p.waitForFunction(()=>window.calls>=window.baseline+3,null,{timeout:5500});
+    await p.waitForFunction(()=>window.attempts>=3,null,{timeout:5500});
     await p.waitForTimeout(750);
     await p.evaluate(()=>{window.mode='deny';window.release(true)});
     assert.equal(await link(p),plain);
@@ -306,7 +295,7 @@ test('trusted Ctrl and Alt shortcuts leave default behavior alone and avoid fiel
         window.addEventListener('keydown',e=>{if(e.code==='KeyK')window.prevented.push(e.defaultPrevented)});
         document.body.insertAdjacentHTML('beforeend','<input>');
     });
-    const badge=p.getByText('Store Akamai 0.2.2',{exact:false});
+    const badge=p.getByText('Store Akamai 0.3.0',{exact:false});
     await p.locator('input').focus();await p.keyboard.press('Control+Shift+KeyK');
     assert.equal(await badge.count(),0);
     await p.locator('input').blur();

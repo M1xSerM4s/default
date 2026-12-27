@@ -15,7 +15,7 @@ export async function client() {
         return {unregister(){ handlers.delete(key); }};
     };
     const jsx=(type,props)=>({type,props});
-    const ctx={
+    const ctx={URL,setTimeout,clearTimeout,
         performance:{now:()=>state.now},Date:{now:()=>state.now},
         SteamClient:{
             GameSessions:{RegisterForAppLifetimeNotifications:register('life')},
@@ -42,11 +42,61 @@ export async function client() {
     state.advance=async n=>{for(let i=0;i<n;i++)await state.step()};
     state.panel=ctx.MILLENNIUM_SIDEBAR_NAVIGATION_PANELS[id];
     state.settings=()=>state.panel.content.type().props.children;
-    state.status=()=>state.settings()[0].props.children;
-    state.manual=value=>state.settings()[2].props.onChange(value);
-    state.summary=()=>state.settings()[1].props.children;
-    state.toggle=v=>state.settings()[3].props.onChange(v);
-    state.report=(...args)=>ctx.PLUGIN_LIST[id].pageReport(...args);
-    state.allowed=()=>ctx.PLUGIN_LIST[id].mayPrepare();
+    state.status=()=>state.settings()[1].props.children[0].props.children[1].props.children;
+    function toggle(i,value){
+        const button=state.settings()[3].props.children[i];
+        if(button.props['aria-checked']!==value)button.props.onClick();
+    }
+    state.manual=value=>toggle(0,value);
+    state.summary=()=>JSON.stringify(state.settings());
+    state.toggle=value=>toggle(1,value);
+    state.allowed=()=>state.status()==='Активен';
     return state;
+}
+
+export function manager(c,url="https://store.steampowered.com/"){
+    c.ctx.MainWindowBrowserManager={m_lastLocation:{pathname:'/browser/'},m_URL:url};
+    const view={BrowserWindow:{name:'SP Desktop_uid0',document:{hidden:false}},
+        IsMainDesktopWindow:()=>true,IsOverlayWindow:()=>false,BIsOverlayPath:()=>false};
+    c.ctx.SteamUIStore.GetFocusedWindowInstance=()=>view;
+    return view;
+}
+export async function worker(){
+    const c=await client();manager(c);
+    let code;
+    c.ctx.MILLENNIUM_API.MillenniumChromeDevToolsProtocol=class {
+        async send(method,args){
+            if(method==='Target.getTargets')return {targetInfos:[{type:'page',targetId:'a',url:c.ctx.MainWindowBrowserManager.m_URL}]};
+            if(method==='Target.attachToTarget')return {sessionId:'s'};
+            if(method==='Page.createIsolatedWorld')return {executionContextId:7};
+            if(method==='Runtime.callFunctionOn')code=args.functionDeclaration;
+            return {};
+        }
+    };
+    await c.advance(8);
+    assert.ok(code?.startsWith('function(){var graphics'),c.summary());
+    return code;
+}
+// Test-only lease clock. The real controller and isolated context are exercised
+// separately in connection.test.mjs. No page calls into the production client.
+export async function driven(){
+    return '('+function drive(install){
+        const renew=install();
+        let order=0;
+        async function tick(){
+            const request=++order;
+            const url=location.href,sent=Date.now();
+            try{
+                let ok=window.access??(window.mode==='bridge'?window.gate:
+                    window.mode==='hung'?()=>new Promise(r=>{window.release??=r;window.attempts=(window.attempts||0)+1}):
+                    window.mode==='bad'?{type:'string',value:true}:window.mode!=='deny'&&window.mode!=='error');
+                if(typeof ok==='function')ok=await ok();
+                if(request!==order || !ok || ok!==true)return;
+                const result=renew(url,sent,false);
+                if(Array.isArray(result)){window.calls++;window.counts=result;}
+            }catch{}
+        }
+        setInterval(tick,300);tick();
+        document.addEventListener('DOMContentLoaded',tick);
+    }.toString()+')('+await worker()+')';
 }

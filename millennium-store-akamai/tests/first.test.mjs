@@ -1,9 +1,9 @@
 import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
-import {query,id} from './package.mjs';
+import {driven,query,id} from './package.mjs';
 const old=query('webkit:bundle.js','dist/0.2.1/'+id+'.star');
-const packed=query('webkit:bundle.js');
+const packed=await driven();
 const shop='https://store.steampowered.com/';
 const app=shop+'app/2373990/Solo_Leveling_ARISE_OVERDRIVE/';
 const workshop='https://steamcommunity.com/workshop/browse/?appid=294100';
@@ -34,10 +34,7 @@ async function first(t,url,kind,code=packed){
     });
     await p.addInitScript(({kind,code})=>{
         window.calls=0;
-        window.MILLENNIUM_API={ffi:(_,name)=>async()=>{
-            if(name==='frontend:pageReport')return false;
-            window.calls++;return true;
-        }};
+        if(kind && code.includes('PLUGIN_LIST'))window.MILLENNIUM_API={ffi:()=>async()=>{window.calls++;return true}};
         if(kind==='opener')Object.defineProperty(window,'opener',{value:window,configurable:true});
         if(kind==='hidden')Object.defineProperty(document,'hidden',{value:true,configurable:true});
         if(kind==='client')Object.defineProperty(navigator,'userAgent',{value:'pending',configurable:true});
@@ -57,10 +54,7 @@ test('actual STAR before body, 1.3 s parser stall, interactive with unfinished r
     assert.deepEqual(await p.evaluate(()=>[document.readyState,!!document.body,window.calls]),['loading',false,0]);
     open();await active(p);
     assert.equal(await p.evaluate(()=>document.readyState),'interactive');
-    assert.equal(logs[0],'[Store Akamai] Модуль · loading');
-    assert.ok(logs[1].endsWith('Вход main'));
-    assert.equal(logs.filter(s=>s.endsWith('Ожидание · документ')).length,1);
-    assert.equal(logs.filter(s=>s.endsWith('Страница готова')).length,1);
+    assert.deepEqual(logs,[]);
     assert.equal(documents.length,1);
 });
 for(const [url,kind] of [[shop,'opener'],[workshop+'&initial=unknown','query'],[app,'name'],[workshop,'hidden']]){

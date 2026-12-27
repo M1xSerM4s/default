@@ -1,18 +1,19 @@
 {
   "name": "millennium-store-akamai",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
-    "build": "node -e \"require('fs').mkdirSync('build',{recursive:true})\" && starlight pack --release",
+    "build": "node pack.mjs && starlight pack --release",
     "types": "starlight lsp && tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "prepare": "starlight lsp"
   },
   "devDependencies": {
+    "@steambrew/starlight": "1.1.7",
     "@types/react": "19.1.1",
     "@types/react-dom": "19.1.1",
-    "@steambrew/starlight": "1.1.7",
-    "typescript": "5.9.3",
-    "playwright-core": "1.56.1"
+    "esbuild": "0.25.12",
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3"
   }
 }

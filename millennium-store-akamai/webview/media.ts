@@ -2,7 +2,7 @@ import { picture, background } from "./rules";
 
 export const attributes = ["srcset","data-srcset","data-src","data-lazy-src","data-delayed-image","src"];
 type Edit = { before:string; after:string };
-type Kind = "images" | "sets" | "lazy" | "backgrounds" | "restored";
+type Kind = "images" | "sets" | "lazy" | "backgrounds" | "restored" | "confirmed";
 // Workshop holders are inside div[onclick] and role=button cards. Their
 // thumbnails can be prioritized independently of link/navigation policy.
 export const privateArea = "form,video,audio,[download],[data-method],[contenteditable],button,[role=dialog],dialog,#chat,[data-chat],.chatWindow,.tradeoffer,.inventory_page,.market_listing_buy_button";
@@ -99,6 +99,15 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
         family.forEach(restore);
         forget(img);
     }
+    const confirmed=new WeakSet<Edit>();
+    function loaded(img:HTMLImageElement) {
+        const replacement=changes.get(img)?.get("src");
+        if (!replacement || confirmed.has(replacement) || !img.naturalWidth || !img.isConnected ||
+            img.closest(excluded+",picture") || img.hasAttribute("srcset") ||
+            img.getAttribute("src")!==replacement.after || img.currentSrc!==replacement.after) return;
+        confirmed.add(replacement);
+        count("confirmed");
+    }
     function error(e:Event) {
         if (e.target instanceof HTMLImageElement && allowed()) recover(e.target);
     }
@@ -156,5 +165,5 @@ export function createMedia(allowed:()=>boolean, count:(kind:Kind)=>void, market
         waiting.clear();
         for (const probe of probes.keys()) stopProbe(probe);
     }
-    return {edit,error,sweep,reset,detach};
+    return {edit,error,loaded,sweep,reset,detach};
 }

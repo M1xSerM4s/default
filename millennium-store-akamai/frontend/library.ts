@@ -1,3 +1,4 @@
+import { covers,popup } from "../stats";
 import { Router } from "millennium";
 import { shortcut } from "../shortcut";
 import { picture } from "../webview/rules";
@@ -50,11 +51,10 @@ function visible(el:HTMLElement,wrapper:boolean) {
 export function library(permitted:()=>boolean) {
     let root:HTMLElement | undefined, win:Desktop | undefined;
     let observer:MutationObserver | undefined, viewport:IntersectionObserver | undefined;
-    let badge:HTMLElement | undefined, timer:number | undefined, total=0;
+    let badge:HTMLElement | undefined, timer:number | undefined, total=0, restored=0, nextScan=0;
     let lastSeen:number | undefined, lastState="нет подтверждения";
     function status() {
-        const age=lastSeen===undefined ? "" : " · "+Math.max(0,Math.floor((Date.now()-lastSeen)/1000))+" с назад";
-        return "Библиотека · "+lastState+age+" · замен IMG "+total;
+        return {lastSeen,lastState,total,restored};
     }
     const edits=new WeakMap<Element,{before:string;after:string}>();
     function clear() { win?.clearTimeout(timer); badge?.remove(); badge=undefined; }
@@ -81,16 +81,15 @@ export function library(permitted:()=>boolean) {
     function diagnose(e:KeyboardEvent) {
         if (!shortcut(e) || !valid()) return;
         clear();
-        badge=win!.document.createElement("div");
-        badge.textContent="Store Akamai 0.2.2 · Библиотека · IMG "+total;
-        badge.style.cssText="position:fixed;top:12px;right:12px;z-index:2147483647;pointer-events:none;color:white;background:#14263b;padding:12px;font:14px sans-serif";
+        badge=popup(win!.document,"Библиотека · распознана",[covers(total,restored)],
+            "Плагин активен · снимок при открытии. Подстановка адреса не гарантирует загрузку.",clear);
         root!.append(badge);
-        timer=win!.setTimeout(clear,5000);
+        timer=win!.setTimeout(clear,60000);
     }
     function error(e:Event) {
         if (!valid() || !(e.target instanceof win!.HTMLImageElement)) return;
         const old=edits.get(e.target);
-        if (old && e.target.getAttribute("src")===old.after) e.target.src=old.before;
+        if (old && e.target.getAttribute("src")===old.after) {e.target.src=old.before;restored++;}
     }
     function scan(node:Element) {
         if (node.matches(selector)) viewport?.observe(node);
@@ -103,12 +102,15 @@ export function library(permitted:()=>boolean) {
             const target=focused();
             if (!target) return;
             const {w,wrapper}=target;
+            if(Date.now()<nextScan) return;
+            nextScan=Date.now()+2000;
             const containers=w.document.querySelectorAll<HTMLElement>(rootClass);
             if (containers.length!==1 || !visible(containers[0],wrapper)) {
                 if (lastSeen===undefined) lastState="видимый корень не подтверждён";
                 return;
             }
             const container=containers[0];
+            nextScan=0;
             win=w;
             root=container;
             viewport=new w.IntersectionObserver(entries=>{

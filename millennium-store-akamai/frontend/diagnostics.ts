@@ -1,30 +1,27 @@
-// One volatile snapshot, never a list of documents. No page-supplied strings.
-const labels = ["Магазин","Каталог","Мастерская","Сообщество","Площадка","Профиль","Новости"];
-let request: {time:number; permitted:boolean} | undefined;
-let sample: {time:number; values:number[]} | undefined;
-export function forget() { request=sample=undefined; }
-export function asked(permitted:boolean) {
-    request={time:Date.now(),permitted};
+import {labels,metrics,type Counts} from "../stats.ts";
+
+export const stages={
+    P0:"Обработка приостановлена", B0:"Клиент не видит браузер",
+    B1:"Откройте магазин или сообщество", B2:"Главное окно не подтверждено",
+    B3:"Раздел вне области обработки", A0:"API Millennium недоступен",
+    A1:"API не ответил вовремя", T0:"Страница ещё не найдена",
+    T1:"Несколько одинаковых страниц", T2:"Не удалось запросить список страниц",
+    C0:"Не удалось подключиться", C1:"Не удалось создать изолированную среду",
+    C2:"Модуль графики не запустился", C3:"Документ сменился или связь прервалась",
+    D0:"Страница скрыта или загружается", D1:"Защищённая страница",
+    D2:"Ошибка обработки", OK:"Подключена"
+};
+export type Stage=keyof typeof stages;
+export function decode(data:unknown) {
+    const counts=metrics();
+    const keys=Object.keys(counts) as (keyof Counts)[];
+    if (!Array.isArray(data) || data.length!==keys.length+1 || !data.every(n=>
+        Number.isSafeInteger(n) && n>=0 && n<=2147483647) || data[0]>=labels.length) return undefined;
+    keys.forEach((key,i)=>counts[key]=data[i+1]);
+    return {section:labels[data[0]], counts};
 }
-export function record(values:number[]) {
-    const now=Date.now();
-    if (!request?.permitted || now<request.time || now-request.time>=850 ||
-        values.length!==9 || !values.every(n=>Number.isSafeInteger(n) && n>=0 && n<=65535) ||
-        values[0]>=labels.length || (sample && now>=sample.time && now-sample.time<1000)) return false;
-    sample={time:now,values};
-    return true;
-}
-export function diagnostics() {
-    if (!request) return "WebKit · нет запросов с момента запуска плагина";
-    const now=Date.now();
-    const elapsed=now-request.time;
-    const age=(ms:number)=>ms<0 ? "время неизвестно" : Math.floor(ms/1000)+" с назад";
-    const status=elapsed<0 || elapsed>=8000 ? "нет свежей связи" : "запрос получен";
-    const header="WebKit · "+status+" · "+age(elapsed)+
-        (request.permitted ? " · разрешено" : " · отказ");
-    if (!sample) return header+"\nСводки от страницы ещё нет";
-    const [area,links,images,sets,lazy,backgrounds,priority,rescued,restored]=sample.values;
-    return header+"\nПоследняя сводка · "+labels[area]+" · "+age(now-sample.time)+
-        "\nСсылки "+links+" · IMG "+images+" · srcset "+sets+" · отложенные "+lazy+
-        "\nФоны "+backgrounds+" · приоритет "+priority+" · резерв "+rescued+" · возвраты "+restored;
+export type Sample=NonNullable<ReturnType<typeof decode>> & {time:number};
+export function age(time:number) {
+    const delta=Date.now()-time;
+    return delta<0?"давность неизвестна":delta<1000?"только что":Math.floor(delta/1000)+" с назад";
 }
